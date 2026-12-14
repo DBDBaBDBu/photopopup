@@ -11,8 +11,8 @@ android {
         applicationId = "com.clover.photopopup"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "ver.02"
+        versionCode = 3
+        versionName = "ver.03"
     }
 
     signingConfigs {

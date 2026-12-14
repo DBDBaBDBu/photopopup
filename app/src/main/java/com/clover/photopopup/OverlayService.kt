@@ -24,6 +24,7 @@ import android.provider.Settings
 import android.util.LruCache
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -63,6 +64,10 @@ class OverlayService : Service() {
     private var ready = false
     private var destroyed = false
     private var loadSeq = 0
+
+    private var zoom = 1f
+    private var panX = 0f
+    private var panY = 0f
 
     private var listOpen = false
     private var listView: GridView? = null
@@ -233,32 +238,61 @@ class OverlayService : Service() {
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         var downX = 0f
         var downY = 0f
+        var lastX = 0f
+        var lastY = 0f
         var startX = 0
         var startY = 0
         var moved = false
+        var multi = false
+        var panning = false
+        val sd = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                zoom = (zoom * detector.scaleFactor).coerceIn(1f, 5f)
+                applyZoom()
+                return true
+            }
+        })
         r.setOnTouchListener { _, e ->
+            sd.onTouchEvent(e)
+            if (e.pointerCount > 1 || sd.isInProgress) multi = true
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX
                     downY = e.rawY
+                    lastX = e.rawX
+                    lastY = e.rawY
                     startX = lp.x
                     startY = lp.y
                     moved = false
+                    multi = false
+                    panning = zoom > 1.01f
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - downX
-                    val dy = e.rawY - downY
-                    if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) moved = true
-                    if (moved) {
-                        lp.x = startX + dx.toInt()
-                        lp.y = startY + dy.toInt()
-                        clampPos()
-                        wm.updateViewLayout(r, lp)
-                        placeList()
+                    if (!multi) {
+                        val dx = e.rawX - downX
+                        val dy = e.rawY - downY
+                        if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) moved = true
+                        if (moved) {
+                            if (panning) {
+                                panX += e.rawX - lastX
+                                panY += e.rawY - lastY
+                                applyZoom()
+                            } else {
+                                lp.x = startX + dx.toInt()
+                                lp.y = startY + dy.toInt()
+                                clampPos()
+                                wm.updateViewLayout(r, lp)
+                                placeList()
+                            }
+                        }
                     }
+                    lastX = e.rawX
+                    lastY = e.rawY
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (moved) savePos() else showBar()
+                    if (!multi) {
+                        if (!moved) showBar() else if (!panning) savePos()
+                    }
                 }
             }
             true
@@ -283,6 +317,7 @@ class OverlayService : Service() {
                     clampPos()
                     wm.updateViewLayout(r, lp)
                     placeList()
+                    applyZoom()
                 }
                 MotionEvent.ACTION_UP -> {
                     Prefs.setWidthDp(this, Math.round(lp.width / dm.density))
@@ -294,6 +329,17 @@ class OverlayService : Service() {
 
         root = r
         wm.addView(r, lp)
+    }
+
+    private fun applyZoom() {
+        val mx = img.width * (zoom - 1f) / 2f
+        val my = img.height * (zoom - 1f) / 2f
+        panX = panX.coerceIn(-mx, mx)
+        panY = panY.coerceIn(-my, my)
+        img.scaleX = zoom
+        img.scaleY = zoom
+        img.translationX = panX
+        img.translationY = panY
     }
 
     private fun barButton(text: String, onClick: () -> Unit): TextView {
@@ -369,12 +415,16 @@ class OverlayService : Service() {
         }
         val n = photos.size
         idx = ((i % n) + n) % n
+        zoom = 1f
+        panX = 0f
+        panY = 0f
+        applyZoom()
         msg.visibility = View.GONE
         loadSeq += 1
         val seq = loadSeq
         val p = photos[idx]
         io.execute {
-            val bmp = Loader.decode(this, p.uri, 1600)
+            val bmp = Loader.decode(this, p.uri, 2400)
             ui.post {
                 if (!destroyed && seq == loadSeq) {
                     if (bmp != null) {
