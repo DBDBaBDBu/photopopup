@@ -178,7 +178,8 @@ class OverlayService : Service() {
     private fun buildOverlay() {
         val dm = resources.displayMetrics
         val w = dp(Prefs.widthDp(this).coerceIn(160, 420))
-        val h = w * 9 / 16
+        val savedH = Prefs.heightDp(this)
+        val h = if (savedH > 0) dp(savedH.coerceIn(90, 560)) else w * 9 / 16
         lp = WindowManager.LayoutParams(
             w, h,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -301,19 +302,18 @@ class OverlayService : Service() {
         var hx = 0f
         var hy = 0f
         var hw = 0
+        var hh = 0
         handle.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     hx = e.rawX
                     hy = e.rawY
                     hw = lp.width
+                    hh = lp.height
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - hx
-                    val dy = e.rawY - hy
-                    val nw = (hw + (dx + dy * 16f / 9f) / 2f).toInt().coerceIn(dp(160), dp(420))
-                    lp.width = nw
-                    lp.height = nw * 9 / 16
+                    lp.width = (hw + (e.rawX - hx)).toInt().coerceIn(dp(160), dp(420))
+                    lp.height = (hh + (e.rawY - hy)).toInt().coerceIn(dp(90), dp(560))
                     clampPos()
                     wm.updateViewLayout(r, lp)
                     placeList()
@@ -321,6 +321,7 @@ class OverlayService : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     Prefs.setWidthDp(this, Math.round(lp.width / dm.density))
+                    Prefs.setHeightDp(this, Math.round(lp.height / dm.density))
                     savePos()
                 }
             }

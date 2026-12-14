@@ -17,6 +17,9 @@ object Prefs {
     fun widthDp(c: Context): Int = sp(c).getInt("w", 240)
     fun setWidthDp(c: Context, v: Int) = sp(c).edit().putInt("w", v).apply()
 
+    fun heightDp(c: Context): Int = sp(c).getInt("h", -1)
+    fun setHeightDp(c: Context, v: Int) = sp(c).edit().putInt("h", v).apply()
+
     fun posX(c: Context): Int = sp(c).getInt("x", -1)
     fun posY(c: Context): Int = sp(c).getInt("y", -1)
     fun setPos(c: Context, x: Int, y: Int) = sp(c).edit().putInt("x", x).putInt("y", y).apply()
