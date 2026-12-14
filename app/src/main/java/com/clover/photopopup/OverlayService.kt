@@ -1,0 +1,522 @@
+package com.clover.photopopup
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.util.LruCache
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.WindowManager
+import android.widget.AbsListView
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.GridView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.util.concurrent.Executors
+
+class OverlayService : Service() {
+
+    companion object {
+        const val ACTION_STOP = "com.clover.photopopup.STOP"
+        private const val CHANNEL = "popup"
+    }
+
+    private lateinit var wm: WindowManager
+    private val ui = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
+    private val thumbIo = Executors.newFixedThreadPool(2)
+
+    private var root: FrameLayout? = null
+    private lateinit var lp: WindowManager.LayoutParams
+    private lateinit var img: ImageView
+    private lateinit var msg: TextView
+    private lateinit var bar: LinearLayout
+    private lateinit var playBtn: TextView
+
+    private var photos: List<Photo> = emptyList()
+    private var idx = 0
+    private var auto = false
+    private var ready = false
+    private var destroyed = false
+    private var loadSeq = 0
+
+    private var listOpen = false
+    private var listView: GridView? = null
+    private lateinit var listLp: WindowManager.LayoutParams
+
+    private val playText = "▶︎"
+    private val pauseText = "❚❚"
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+
+    private val hideBar = Runnable {
+        if (!listOpen) bar.visibility = View.GONE
+    }
+
+    private val autoTick = object : Runnable {
+        override fun run() {
+            if (auto && !destroyed) {
+                show(idx + 1)
+                scheduleAuto()
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        startFg()
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
+        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        buildOverlay()
+        ready = true
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent != null && intent.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!ready) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        loadPhotos()
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        ui.removeCallbacksAndMessages(null)
+        closeList()
+        val r = root
+        if (r != null) {
+            try {
+                wm.removeView(r)
+            } catch (e: Exception) {
+            }
+        }
+        io.shutdownNow()
+        thumbIo.shutdownNow()
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startFg() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "사진 팝업", NotificationManager.IMPORTANCE_LOW)
+        )
+        val stop = PendingIntent.getService(
+            this, 1,
+            Intent(this, OverlayService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val open = PendingIntent.getActivity(
+            this, 2,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_gallery)
+            .setContentTitle("사진 팝업 실행 중")
+            .setContentText("누르면 설정 화면, 종료 버튼을 누르면 팝업이 닫힙니다")
+            .setContentIntent(open)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "종료", stop)
+            .setOngoing(true)
+            .build()
+        startForeground(1, n)
+    }
+
+    private fun clampPos() {
+        val dm = resources.displayMetrics
+        lp.x = lp.x.coerceIn(0, Math.max(0, dm.widthPixels - lp.width))
+        lp.y = lp.y.coerceIn(0, Math.max(0, dm.heightPixels - lp.height))
+    }
+
+    private fun savePos() {
+        Prefs.setPos(this, lp.x, lp.y)
+    }
+
+    private fun buildOverlay() {
+        val dm = resources.displayMetrics
+        val w = dp(Prefs.widthDp(this).coerceIn(160, 420))
+        val h = w * 9 / 16
+        lp = WindowManager.LayoutParams(
+            w, h,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        val sx = Prefs.posX(this)
+        val sy = Prefs.posY(this)
+        lp.x = if (sx >= 0) sx else dp(16)
+        lp.y = if (sy >= 0) sy else dp(120)
+        clampPos()
+
+        val r = FrameLayout(this)
+        val bg = GradientDrawable()
+        bg.setColor(Color.BLACK)
+        bg.cornerRadius = dp(8).toFloat()
+        r.background = bg
+        r.outlineProvider = ViewOutlineProvider.BACKGROUND
+        r.clipToOutline = true
+
+        img = ImageView(this)
+        img.scaleType = ImageView.ScaleType.FIT_CENTER
+        r.addView(img, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        msg = TextView(this)
+        msg.setTextColor(Color.WHITE)
+        msg.textSize = 13f
+        msg.gravity = Gravity.CENTER
+        msg.visibility = View.GONE
+        r.addView(msg, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setBackgroundColor(0xDD1A1A1A.toInt())
+        bar.setPadding(0, 0, dp(22), 0)
+        bar.visibility = View.GONE
+
+        auto = Prefs.auto(this)
+        bar.addView(barButton("☰") { toggleList() })
+        playBtn = barButton(if (auto) pauseText else playText) { toggleAuto() }
+        bar.addView(playBtn)
+        bar.addView(barButton("→") { show(idx + 1); scheduleAuto() })
+        bar.addView(barButton("✕") { stopSelf() })
+        val barLp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
+        barLp.gravity = Gravity.BOTTOM
+        r.addView(bar, barLp)
+
+        val handle = Handle(this)
+        val hLp = FrameLayout.LayoutParams(dp(24), dp(24))
+        hLp.gravity = Gravity.BOTTOM or Gravity.END
+        r.addView(handle, hLp)
+
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var moved = false
+        r.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX
+                    downY = e.rawY
+                    startX = lp.x
+                    startY = lp.y
+                    moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX
+                    val dy = e.rawY - downY
+                    if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) moved = true
+                    if (moved) {
+                        lp.x = startX + dx.toInt()
+                        lp.y = startY + dy.toInt()
+                        clampPos()
+                        wm.updateViewLayout(r, lp)
+                        placeList()
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (moved) savePos() else showBar()
+                }
+            }
+            true
+        }
+
+        var hx = 0f
+        var hy = 0f
+        var hw = 0
+        handle.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    hx = e.rawX
+                    hy = e.rawY
+                    hw = lp.width
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - hx
+                    val dy = e.rawY - hy
+                    val nw = (hw + (dx + dy * 16f / 9f) / 2f).toInt().coerceIn(dp(160), dp(420))
+                    lp.width = nw
+                    lp.height = nw * 9 / 16
+                    clampPos()
+                    wm.updateViewLayout(r, lp)
+                    placeList()
+                }
+                MotionEvent.ACTION_UP -> {
+                    Prefs.setWidthDp(this, Math.round(lp.width / dm.density))
+                    savePos()
+                }
+            }
+            true
+        }
+
+        root = r
+        wm.addView(r, lp)
+    }
+
+    private fun barButton(text: String, onClick: () -> Unit): TextView {
+        val t = TextView(this)
+        t.text = text
+        t.textSize = 18f
+        t.setTextColor(Color.WHITE)
+        t.gravity = Gravity.CENTER
+        t.isClickable = true
+        t.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        t.setOnClickListener {
+            onClick()
+            armHide()
+        }
+        return t
+    }
+
+    private fun showBar() {
+        bar.visibility = View.VISIBLE
+        armHide()
+    }
+
+    private fun armHide() {
+        ui.removeCallbacks(hideBar)
+        if (!listOpen) ui.postDelayed(hideBar, 3000)
+    }
+
+    private fun toggleAuto() {
+        auto = !auto
+        Prefs.setAuto(this, auto)
+        playBtn.text = if (auto) pauseText else playText
+        scheduleAuto()
+    }
+
+    private fun scheduleAuto() {
+        ui.removeCallbacks(autoTick)
+        if (auto) {
+            val sec = Prefs.interval(this).coerceIn(1, 300)
+            ui.postDelayed(autoTick, sec * 1000L)
+        }
+    }
+
+    private fun loadPhotos() {
+        val t = Prefs.tree(this)
+        if (t == null) {
+            photos = emptyList()
+            show(0)
+            return
+        }
+        val withSub = Prefs.sub(this)
+        io.execute {
+            val list: List<Photo> = try {
+                Photos.list(this, Uri.parse(t), withSub)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            ui.post {
+                if (!destroyed) {
+                    photos = list
+                    show(0)
+                    scheduleAuto()
+                }
+            }
+        }
+    }
+
+    private fun show(i: Int) {
+        if (photos.isEmpty()) {
+            img.setImageDrawable(null)
+            msg.text = "사진이 없습니다"
+            msg.visibility = View.VISIBLE
+            return
+        }
+        val n = photos.size
+        idx = ((i % n) + n) % n
+        msg.visibility = View.GONE
+        loadSeq += 1
+        val seq = loadSeq
+        val p = photos[idx]
+        io.execute {
+            val bmp = Loader.decode(this, p.uri, 1600)
+            ui.post {
+                if (!destroyed && seq == loadSeq) {
+                    if (bmp != null) {
+                        img.setImageBitmap(bmp)
+                    } else {
+                        img.setImageDrawable(null)
+                        msg.text = "사진을 불러올 수 없습니다"
+                        msg.visibility = View.VISIBLE
+                    }
+                }
+            }
+        }
+    }
+
+    private fun toggleList() {
+        if (listOpen) closeList() else openList()
+    }
+
+    private fun openList() {
+        if (photos.isEmpty()) return
+        listOpen = true
+        ui.removeCallbacks(hideBar)
+
+        val grid = GridView(this)
+        grid.numColumns = 3
+        grid.stretchMode = GridView.STRETCH_COLUMN_WIDTH
+        grid.horizontalSpacing = dp(2)
+        grid.verticalSpacing = dp(2)
+        grid.setBackgroundColor(0xEE1A1A1A.toInt())
+        grid.setPadding(dp(4), dp(4), dp(4), dp(4))
+        grid.adapter = ThumbAdapter()
+        grid.setSelection(idx)
+        grid.setOnItemClickListener { _, _, pos, _ ->
+            show(pos)
+            scheduleAuto()
+            closeList()
+            armHide()
+        }
+
+        listLp = WindowManager.LayoutParams(
+            Math.max(lp.width, dp(240)), dp(260),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        listLp.gravity = Gravity.TOP or Gravity.START
+        listView = grid
+        computeListPos()
+        wm.addView(grid, listLp)
+    }
+
+    private fun computeListPos() {
+        val dm = resources.displayMetrics
+        var y = lp.y + lp.height + dp(4)
+        if (y + listLp.height > dm.heightPixels) y = lp.y - listLp.height - dp(4)
+        listLp.y = Math.max(0, y)
+        listLp.x = lp.x.coerceIn(0, Math.max(0, dm.widthPixels - listLp.width))
+    }
+
+    private fun placeList() {
+        val g = listView
+        if (listOpen && g != null) {
+            computeListPos()
+            try {
+                wm.updateViewLayout(g, listLp)
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    private fun closeList() {
+        val g = listView
+        if (g != null) {
+            try {
+                wm.removeView(g)
+            } catch (e: Exception) {
+            }
+        }
+        listView = null
+        listOpen = false
+    }
+
+    private inner class ThumbAdapter : BaseAdapter() {
+        private val cache = LruCache<Uri, Bitmap>(60)
+
+        override fun getCount(): Int = photos.size
+        override fun getItem(position: Int): Any = photos[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val v: ImageView
+            if (convertView is ImageView) {
+                v = convertView
+            } else {
+                v = ImageView(this@OverlayService)
+                v.scaleType = ImageView.ScaleType.CENTER_CROP
+                v.layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(76))
+            }
+            if (position == idx) {
+                v.setBackgroundColor(Color.WHITE)
+                v.setPadding(dp(2), dp(2), dp(2), dp(2))
+            } else {
+                v.setBackgroundColor(0xFF333333.toInt())
+                v.setPadding(0, 0, 0, 0)
+            }
+            val p = photos[position]
+            v.tag = p.uri
+            val c = cache.get(p.uri)
+            if (c != null) {
+                v.setImageBitmap(c)
+            } else {
+                v.setImageDrawable(null)
+                thumbIo.execute {
+                    val b = Loader.decode(this@OverlayService, p.uri, 160)
+                    if (b != null) {
+                        cache.put(p.uri, b)
+                        ui.post {
+                            if (!destroyed && v.tag == p.uri) v.setImageBitmap(b)
+                        }
+                    }
+                }
+            }
+            return v
+        }
+    }
+
+    private class Handle(ctx: Context) : View(ctx) {
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val line = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val path = Path()
+
+        init {
+            fill.color = 0xDDFFFFFF.toInt()
+            line.color = 0xAA000000.toInt()
+            line.style = Paint.Style.STROKE
+            line.strokeWidth = 2f
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            path.reset()
+            path.moveTo(w, 0f)
+            path.lineTo(w, h)
+            path.lineTo(0f, h)
+            path.close()
+            canvas.drawPath(path, fill)
+            canvas.drawPath(path, line)
+        }
+    }
+}

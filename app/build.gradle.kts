@@ -1,0 +1,40 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.clover.photopopup"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.clover.photopopup"
+        minSdk = 26
+        targetSdk = 33
+        versionCode = 1
+        versionName = "ver.01"
+    }
+
+    signingConfigs {
+        create("fixed") {
+            storeFile = file("photopopup.keystore")
+            storePassword = "android"
+            keyAlias = "photopopup"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("fixed")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+    kotlinOptions {
+        jvmTarget = "1.8"
+    }
+}
