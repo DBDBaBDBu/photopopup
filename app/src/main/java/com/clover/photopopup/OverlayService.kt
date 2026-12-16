@@ -55,8 +55,9 @@ class OverlayService : Service() {
     private lateinit var lp: WindowManager.LayoutParams
     private lateinit var img: ImageView
     private lateinit var msg: TextView
-    private lateinit var bar: LinearLayout
-    private lateinit var playBtn: TextView
+    private lateinit var topBar: LinearLayout
+    private lateinit var bottomBar: LinearLayout
+    private lateinit var centerPlay: IconButton
 
     private var photos: List<Photo> = emptyList()
     private var idx = 0
@@ -70,22 +71,25 @@ class OverlayService : Service() {
     private var panY = 0f
 
     private var folded = false
-    private var chip: TextView? = null
+    private var chip: FolderChip? = null
     private lateinit var chipLp: WindowManager.LayoutParams
     private var chipX = -1
     private var chipY = -1
+
+    private var settingsOpen = false
+    private var settingsView: LinearLayout? = null
+    private lateinit var setLp: WindowManager.LayoutParams
+    private lateinit var secTv: TextView
+    private lateinit var subTv: TextView
 
     private var listOpen = false
     private var listView: GridView? = null
     private lateinit var listLp: WindowManager.LayoutParams
 
-    private val playText = "▶︎"
-    private val pauseText = "❚❚"
-
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 
     private val hideBar = Runnable {
-        if (!listOpen) bar.visibility = View.GONE
+        if (!panelOpen()) setBars(false)
     }
 
     private val autoTick = object : Runnable {
@@ -128,6 +132,7 @@ class OverlayService : Service() {
         destroyed = true
         ui.removeCallbacksAndMessages(null)
         closeList()
+        closeSettings()
         removeChip()
         val r = root
         if (r != null) {
@@ -221,24 +226,41 @@ class OverlayService : Service() {
         r.addView(msg, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        bar = LinearLayout(this)
-        bar.orientation = LinearLayout.HORIZONTAL
-        bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setBackgroundColor(0xDD1A1A1A.toInt())
-        bar.setPadding(0, 0, dp(22), 0)
-        bar.visibility = View.GONE
-
         auto = Prefs.auto(this)
-        bar.addView(barButton("☰") { toggleList() })
-        bar.addView(barButton("←") { show(idx - 1); scheduleAuto() })
-        playBtn = barButton(if (auto) pauseText else playText) { toggleAuto() }
-        bar.addView(playBtn)
-        bar.addView(barButton("→") { show(idx + 1); scheduleAuto() })
-        bar.addView(barButton("▾") { fold() })
-        bar.addView(barButton("✕") { stopSelf() })
-        val barLp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
-        barLp.gravity = Gravity.BOTTOM
-        r.addView(bar, barLp)
+
+        topBar = LinearLayout(this)
+        topBar.orientation = LinearLayout.HORIZONTAL
+        topBar.gravity = Gravity.CENTER_VERTICAL
+        topBar.setBackgroundColor(0x991A1A1A.toInt())
+        topBar.visibility = View.GONE
+        topBar.addView(iconCell(IconButton.GEAR) { toggleSettings() })
+        topBar.addView(iconCell(IconButton.FOLD) { fold() })
+        topBar.addView(iconCell(IconButton.CLOSE) { stopSelf() })
+        val topLp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
+        topLp.gravity = Gravity.TOP
+        r.addView(topBar, topLp)
+
+        bottomBar = LinearLayout(this)
+        bottomBar.orientation = LinearLayout.HORIZONTAL
+        bottomBar.gravity = Gravity.CENTER_VERTICAL
+        bottomBar.setBackgroundColor(0x991A1A1A.toInt())
+        bottomBar.setPadding(0, 0, dp(22), 0)
+        bottomBar.visibility = View.GONE
+        bottomBar.addView(iconCell(IconButton.PREV) { show(idx - 1); scheduleAuto() })
+        bottomBar.addView(iconCell(IconButton.GRID) { toggleList() })
+        bottomBar.addView(iconCell(IconButton.NEXT) { show(idx + 1); scheduleAuto() })
+        val botLp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+        botLp.gravity = Gravity.BOTTOM
+        r.addView(bottomBar, botLp)
+
+        centerPlay = IconButton(this, if (auto) IconButton.PAUSE else IconButton.PLAY, 0x59FFFFFF)
+        centerPlay.isClickable = true
+        centerPlay.visibility = View.GONE
+        centerPlay.setOnClickListener {
+            toggleAuto()
+            armHide()
+        }
+        r.addView(centerPlay, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
 
         val handle = Handle(this)
         val hLp = FrameLayout.LayoutParams(dp(24), dp(24))
@@ -352,28 +374,38 @@ class OverlayService : Service() {
         img.translationY = panY
     }
 
-    private fun barButton(text: String, onClick: () -> Unit): TextView {
-        val t = TextView(this)
-        t.text = text
-        t.textSize = 16f
-        t.setTextColor(Color.WHITE)
-        t.gravity = Gravity.CENTER
-        t.isClickable = true
-        t.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-        t.setOnClickListener {
+    private fun iconCell(kind: Int, onClick: () -> Unit): FrameLayout {
+        val cell = FrameLayout(this)
+        cell.isClickable = true
+        cell.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        cell.addView(
+            IconButton(this, kind, 0x2EFFFFFF),
+            FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER)
+        )
+        cell.setOnClickListener {
             onClick()
             armHide()
         }
-        return t
+        return cell
+    }
+
+    private fun panelOpen(): Boolean = listOpen || settingsOpen
+
+    private fun setBars(visible: Boolean) {
+        val v = if (visible) View.VISIBLE else View.GONE
+        topBar.visibility = v
+        bottomBar.visibility = v
+        centerPlay.visibility = v
     }
 
     private fun fold() {
         if (folded) return
         folded = true
         closeList()
+        closeSettings()
         ui.removeCallbacks(hideBar)
         ui.removeCallbacks(autoTick)
-        bar.visibility = View.GONE
+        setBars(false)
         savePos()
         val r = root
         if (r != null) {
@@ -383,17 +415,8 @@ class OverlayService : Service() {
             }
         }
         val dm = resources.displayMetrics
-        val size = dp(48)
-        val c = TextView(this)
-        c.text = "사진"
-        c.textSize = 12f
-        c.setTextColor(Color.WHITE)
-        c.gravity = Gravity.CENTER
-        val cbg = GradientDrawable()
-        cbg.shape = GradientDrawable.OVAL
-        cbg.setColor(0xEE2E7D32.toInt())
-        cbg.setStroke(dp(2), Color.WHITE)
-        c.background = cbg
+        val size = dp(64)
+        val c = FolderChip(this)
         chipLp = WindowManager.LayoutParams(
             size, size,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -475,19 +498,20 @@ class OverlayService : Service() {
     }
 
     private fun showBar() {
-        bar.visibility = View.VISIBLE
+        setBars(true)
         armHide()
     }
 
     private fun armHide() {
         ui.removeCallbacks(hideBar)
-        if (!listOpen) ui.postDelayed(hideBar, 3000)
+        if (!panelOpen()) ui.postDelayed(hideBar, 3000)
     }
 
     private fun toggleAuto() {
         auto = !auto
         Prefs.setAuto(this, auto)
-        playBtn.text = if (auto) pauseText else playText
+        centerPlay.kind = if (auto) IconButton.PAUSE else IconButton.PLAY
+        centerPlay.invalidate()
         scheduleAuto()
     }
 
@@ -562,6 +586,7 @@ class OverlayService : Service() {
 
     private fun openList() {
         if (photos.isEmpty()) return
+        closeSettings()
         listOpen = true
         ui.removeCallbacks(hideBar)
 
@@ -593,15 +618,27 @@ class OverlayService : Service() {
         wm.addView(grid, listLp)
     }
 
-    private fun computeListPos() {
+    private fun computePanelPos(p: WindowManager.LayoutParams) {
         val dm = resources.displayMetrics
         var y = lp.y + lp.height + dp(4)
-        if (y + listLp.height > dm.heightPixels) y = lp.y - listLp.height - dp(4)
-        listLp.y = Math.max(0, y)
-        listLp.x = lp.x.coerceIn(0, Math.max(0, dm.widthPixels - listLp.width))
+        if (y + p.height > dm.heightPixels) y = lp.y - p.height - dp(4)
+        p.y = Math.max(0, y)
+        p.x = lp.x.coerceIn(0, Math.max(0, dm.widthPixels - p.width))
+    }
+
+    private fun computeListPos() {
+        computePanelPos(listLp)
     }
 
     private fun placeList() {
+        val sv = settingsView
+        if (settingsOpen && sv != null) {
+            computePanelPos(setLp)
+            try {
+                wm.updateViewLayout(sv, setLp)
+            } catch (e: Exception) {
+            }
+        }
         val g = listView
         if (listOpen && g != null) {
             computeListPos()
@@ -622,6 +659,134 @@ class OverlayService : Service() {
         }
         listView = null
         listOpen = false
+    }
+
+    private fun settingRow(text: String, onClick: () -> Unit): TextView {
+        val t = TextView(this)
+        t.text = text
+        t.textSize = 15f
+        t.setTextColor(Color.WHITE)
+        t.gravity = Gravity.CENTER_VERTICAL
+        t.setPadding(dp(12), 0, dp(12), 0)
+        t.isClickable = true
+        t.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+        t.setOnClickListener { onClick() }
+        return t
+    }
+
+    private fun stepText(text: String, onClick: () -> Unit, onLong: () -> Unit): TextView {
+        val t = TextView(this)
+        t.text = text
+        t.textSize = 20f
+        t.setTextColor(Color.WHITE)
+        t.gravity = Gravity.CENTER
+        t.isClickable = true
+        t.layoutParams = LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.MATCH_PARENT)
+        t.setOnClickListener { onClick() }
+        t.setOnLongClickListener {
+            onLong()
+            true
+        }
+        return t
+    }
+
+    private fun subText(): String = if (Prefs.sub(this)) "하위 폴더 포함  ✓" else "하위 폴더 포함  ☐"
+
+    private fun changeInterval(delta: Int) {
+        val v = (Prefs.interval(this) + delta).coerceIn(1, 300)
+        Prefs.setInterval(this, v)
+        secTv.text = v.toString() + "초"
+        scheduleAuto()
+    }
+
+    private fun toggleSettings() {
+        if (settingsOpen) closeSettings() else openSettings()
+    }
+
+    private fun openSettings() {
+        closeList()
+        settingsOpen = true
+        ui.removeCallbacks(hideBar)
+
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        val cbg = GradientDrawable()
+        cbg.setColor(0xF2202020.toInt())
+        cbg.cornerRadius = dp(8).toFloat()
+        col.background = cbg
+        col.setPadding(0, dp(4), 0, dp(4))
+
+        col.addView(settingRow("폴더 선택") { pickFolder() })
+
+        subTv = settingRow(subText()) {
+            Prefs.setSub(this, !Prefs.sub(this))
+            subTv.text = subText()
+            loadPhotos()
+        }
+        col.addView(subTv)
+
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+        val lab = TextView(this)
+        lab.text = "넘기는 시간"
+        lab.textSize = 15f
+        lab.setTextColor(Color.WHITE)
+        lab.setPadding(dp(12), 0, 0, 0)
+        row.addView(lab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(stepText("－", { changeInterval(-1) }, { changeInterval(-10) }))
+        secTv = TextView(this)
+        secTv.text = Prefs.interval(this).coerceIn(1, 300).toString() + "초"
+        secTv.textSize = 15f
+        secTv.setTextColor(Color.WHITE)
+        secTv.gravity = Gravity.CENTER
+        row.addView(secTv, LinearLayout.LayoutParams(dp(52), ViewGroup.LayoutParams.MATCH_PARENT))
+        row.addView(stepText("＋", { changeInterval(1) }, { changeInterval(10) }))
+        col.addView(row)
+
+        col.addView(settingRow("사진 목록 보기") {
+            closeSettings()
+            openList()
+        })
+        col.addView(settingRow("닫기") {
+            closeSettings()
+            armHide()
+        })
+
+        setLp = WindowManager.LayoutParams(
+            Math.max(lp.width, dp(240)), dp(240),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        setLp.gravity = Gravity.TOP or Gravity.START
+        computePanelPos(setLp)
+        settingsView = col
+        wm.addView(col, setLp)
+    }
+
+    private fun closeSettings() {
+        val v = settingsView
+        if (v != null) {
+            try {
+                wm.removeView(v)
+            } catch (e: Exception) {
+            }
+        }
+        settingsView = null
+        settingsOpen = false
+    }
+
+    private fun pickFolder() {
+        closeSettings()
+        val i = Intent(this, PickFolderActivity::class.java)
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(i)
+        } catch (e: Exception) {
+        }
+        armHide()
     }
 
     private inner class ThumbAdapter : BaseAdapter() {
