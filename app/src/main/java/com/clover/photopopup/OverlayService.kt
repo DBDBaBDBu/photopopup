@@ -69,6 +69,12 @@ class OverlayService : Service() {
     private var panX = 0f
     private var panY = 0f
 
+    private var folded = false
+    private var chip: TextView? = null
+    private lateinit var chipLp: WindowManager.LayoutParams
+    private var chipX = -1
+    private var chipY = -1
+
     private var listOpen = false
     private var listView: GridView? = null
     private lateinit var listLp: WindowManager.LayoutParams
@@ -84,7 +90,7 @@ class OverlayService : Service() {
 
     private val autoTick = object : Runnable {
         override fun run() {
-            if (auto && !destroyed) {
+            if (auto && !destroyed && !folded) {
                 show(idx + 1)
                 scheduleAuto()
             }
@@ -122,6 +128,7 @@ class OverlayService : Service() {
         destroyed = true
         ui.removeCallbacksAndMessages(null)
         closeList()
+        removeChip()
         val r = root
         if (r != null) {
             try {
@@ -223,9 +230,11 @@ class OverlayService : Service() {
 
         auto = Prefs.auto(this)
         bar.addView(barButton("☰") { toggleList() })
+        bar.addView(barButton("←") { show(idx - 1); scheduleAuto() })
         playBtn = barButton(if (auto) pauseText else playText) { toggleAuto() }
         bar.addView(playBtn)
         bar.addView(barButton("→") { show(idx + 1); scheduleAuto() })
+        bar.addView(barButton("▾") { fold() })
         bar.addView(barButton("✕") { stopSelf() })
         val barLp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
         barLp.gravity = Gravity.BOTTOM
@@ -346,7 +355,7 @@ class OverlayService : Service() {
     private fun barButton(text: String, onClick: () -> Unit): TextView {
         val t = TextView(this)
         t.text = text
-        t.textSize = 18f
+        t.textSize = 16f
         t.setTextColor(Color.WHITE)
         t.gravity = Gravity.CENTER
         t.isClickable = true
@@ -356,6 +365,113 @@ class OverlayService : Service() {
             armHide()
         }
         return t
+    }
+
+    private fun fold() {
+        if (folded) return
+        folded = true
+        closeList()
+        ui.removeCallbacks(hideBar)
+        ui.removeCallbacks(autoTick)
+        bar.visibility = View.GONE
+        savePos()
+        val r = root
+        if (r != null) {
+            try {
+                wm.removeView(r)
+            } catch (e: Exception) {
+            }
+        }
+        val dm = resources.displayMetrics
+        val size = dp(48)
+        val c = TextView(this)
+        c.text = "사진"
+        c.textSize = 12f
+        c.setTextColor(Color.WHITE)
+        c.gravity = Gravity.CENTER
+        val cbg = GradientDrawable()
+        cbg.shape = GradientDrawable.OVAL
+        cbg.setColor(0xEE2E7D32.toInt())
+        cbg.setStroke(dp(2), Color.WHITE)
+        c.background = cbg
+        chipLp = WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        chipLp.gravity = Gravity.TOP or Gravity.START
+        if (chipX < 0) {
+            chipX = lp.x
+            chipY = lp.y
+        }
+        chipLp.x = chipX.coerceIn(0, Math.max(0, dm.widthPixels - size))
+        chipLp.y = chipY.coerceIn(0, Math.max(0, dm.heightPixels - size))
+
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var dx0 = 0f
+        var dy0 = 0f
+        var sx = 0
+        var sy = 0
+        var mv = false
+        c.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dx0 = e.rawX
+                    dy0 = e.rawY
+                    sx = chipLp.x
+                    sy = chipLp.y
+                    mv = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - dx0
+                    val dy = e.rawY - dy0
+                    if (!mv && (Math.abs(dx) > slop || Math.abs(dy) > slop)) mv = true
+                    if (mv) {
+                        chipLp.x = (sx + dx.toInt()).coerceIn(0, Math.max(0, dm.widthPixels - size))
+                        chipLp.y = (sy + dy.toInt()).coerceIn(0, Math.max(0, dm.heightPixels - size))
+                        chipX = chipLp.x
+                        chipY = chipLp.y
+                        try {
+                            wm.updateViewLayout(c, chipLp)
+                        } catch (ex: Exception) {
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!mv) unfold()
+                }
+            }
+            true
+        }
+        chip = c
+        wm.addView(c, chipLp)
+    }
+
+    private fun removeChip() {
+        val c = chip
+        if (c != null) {
+            try {
+                wm.removeView(c)
+            } catch (e: Exception) {
+            }
+        }
+        chip = null
+    }
+
+    private fun unfold() {
+        if (!folded || destroyed) return
+        folded = false
+        removeChip()
+        val r = root
+        if (r != null) {
+            clampPos()
+            try {
+                wm.addView(r, lp)
+            } catch (e: Exception) {
+            }
+        }
+        scheduleAuto()
     }
 
     private fun showBar() {
@@ -377,7 +493,7 @@ class OverlayService : Service() {
 
     private fun scheduleAuto() {
         ui.removeCallbacks(autoTick)
-        if (auto) {
+        if (auto && !folded) {
             val sec = Prefs.interval(this).coerceIn(1, 300)
             ui.postDelayed(autoTick, sec * 1000L)
         }
