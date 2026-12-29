@@ -33,6 +33,7 @@ class DetailActivity : Activity() {
             return
         }
         val link = Store.source(file)
+        val isVid = Store.isVideo(file)
         window.statusBarColor = android.graphics.Color.WHITE
         window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
 
@@ -85,7 +86,6 @@ class DetailActivity : Activity() {
 
         var wpx = 0
         var hpx = 0
-        val isVid = Store.isVideo(file)
         if (isVid) {
             val mr = android.media.MediaMetadataRetriever()
             try {
