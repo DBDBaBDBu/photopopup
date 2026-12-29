@@ -10,7 +10,7 @@
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="내 사진함"
+        android:label="포토팝"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity

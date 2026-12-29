@@ -127,7 +127,7 @@ class MainActivity : Activity() {
         head.addView(logo, LinearLayout.LayoutParams(dp(52), dp(52)))
         val ht = LinearLayout(this)
         ht.orientation = LinearLayout.VERTICAL
-        ht.addView(Ui.text(this, "내 사진함", 21f, Ui.BR, true))
+        ht.addView(Ui.text(this, "포토팝", 21f, Ui.BR, true))
         subTv = Ui.text(this, "", 11.5f, Ui.GR)
         ht.addView(subTv)
         val hl = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -208,7 +208,7 @@ class MainActivity : Activity() {
     private fun refreshBar() {
         val n = OverlayService.running.size
         popBar.visibility = if (n > 0) View.VISIBLE else View.GONE
-        popBarTv.text = "사진 팝업 " + n + "개 실행 중"
+        popBarTv.text = "포토팝 " + n + "개 실행 중"
     }
 
     private fun refreshFolders() {

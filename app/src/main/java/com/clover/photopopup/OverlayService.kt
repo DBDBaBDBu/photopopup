@@ -105,7 +105,7 @@ class OverlayService : Service() {
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "사진 팝업", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL, "포토팝", NotificationManager.IMPORTANCE_LOW)
         )
     }
 
@@ -215,8 +215,8 @@ class OverlayService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_gallery)
-            .setContentTitle("사진 팝업 " + n + "개 실행 중")
-            .setContentText(if (names.isEmpty()) "내 사진함" else names)
+            .setContentTitle("포토팝 " + n + "개 실행 중")
+            .setContentText(if (names.isEmpty()) "포토팝" else names)
             .setContentIntent(open)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "모두 닫기", closeAll)
             .setOngoing(true)

@@ -86,7 +86,7 @@ class SiteDownloadActivity : Activity() {
         val hint = Ui.text(
             this,
             "링크가 입력칸에 자동으로 들어가요. 안 들어가면 입력칸을 길게 눌러 붙여넣기 하세요. " +
-                    "사진 아래 [다운로드] 버튼을 누르면 이 폴더에 저장돼요.",
+                    "사진이 나오면 사진을 길게 눌러 [사진 저장]을 누르세요. 이 폴더에 저장돼요. (광고가 뜨는 [다운로드] 버튼은 누르지 않아도 돼요)",
             11.5f, Ui.BR
         )
         hint.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8))
@@ -122,15 +122,88 @@ class SiteDownloadActivity : Activity() {
                     save(u, InstaFetcher.UA)
                     return true
                 }
+                if (request.isForMainFrame) {
+                    val h = request.url.host ?: ""
+                    if (!h.endsWith("savefrom.net")) {
+                        Toast.makeText(this@SiteDownloadActivity, "광고 이동을 막았어요", Toast.LENGTH_SHORT).show()
+                        return true
+                    }
+                }
                 return false
             }
         }
         web.setDownloadListener { url, userAgent, _, _, _ ->
             save(url, userAgent)
         }
+        web.setOnLongClickListener {
+            val r = web.hitTestResult
+            val t = r.type
+            val u = r.extra
+            if ((t == WebView.HitTestResult.IMAGE_TYPE ||
+                        t == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) && !u.isNullOrEmpty()
+            ) {
+                askSave(u)
+                true
+            } else {
+                false
+            }
+        }
         root.addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         web.loadUrl(SITE)
+    }
+
+    private fun askSave(u: String) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("이 사진을")
+            .setItems(arrayOf("사진 저장", "취소")) { d, which ->
+                if (which == 0) save(u, web.settings.userAgentString ?: InstaFetcher.UA)
+                d.dismiss()
+            }
+            .show()
+    }
+
+    private fun saveData(u: String) {
+        val f = folder
+        val lk = link
+        io.execute {
+            var file: java.io.File? = null
+            try {
+                val head = u.substringBefore(",")
+                val body = u.substringAfter(",")
+                if (head.contains("base64")) {
+                    val ext = when {
+                        head.contains("png") -> "png"
+                        head.contains("webp") -> "webp"
+                        head.contains("gif") -> "gif"
+                        else -> "jpg"
+                    }
+                    val bytes = android.util.Base64.decode(body, android.util.Base64.DEFAULT)
+                    if (bytes.size >= 2048) {
+                        val nf = Store.newFile(this, f, ext)
+                        nf.writeBytes(bytes)
+                        file = nf
+                    }
+                }
+            } catch (e: Exception) {
+                file = null
+            }
+            finishSave(file, f, lk)
+        }
+    }
+
+    private fun finishSave(file: java.io.File?, f: String, lk: String) {
+        ui.post {
+            if (file != null) {
+                if (lk.isNotEmpty()) Store.setSource(file, lk)
+                count += 1
+                countTv.text = "받은 사진 " + count + "장"
+                Toast.makeText(this, "저장했어요", Toast.LENGTH_SHORT).show()
+                OverlayService.refresh(this, f)
+            } else {
+                Toast.makeText(this, "이 사진은 저장하지 못했어요", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun fillLink() {
@@ -148,23 +221,21 @@ class SiteDownloadActivity : Activity() {
     }
 
     private fun save(url: String, ua: String) {
+        if (url.startsWith("data:")) {
+            saveData(url)
+            return
+        }
+        if (!url.startsWith("http")) {
+            Toast.makeText(this, "이 사진은 저장하지 못했어요", Toast.LENGTH_SHORT).show()
+            return
+        }
         val referer: String? = web.url
         val cookie: String? = CookieManager.getInstance().getCookie(url)
         val f = folder
         val lk = link
         io.execute {
             val file = InstaFetcher.downloadTo(this, url, f, ua, referer, cookie)
-            ui.post {
-                if (file != null) {
-                    if (lk.isNotEmpty()) Store.setSource(file, lk)
-                    count += 1
-                    countTv.text = "받은 사진 " + count + "장"
-                    Toast.makeText(this, "저장했어요", Toast.LENGTH_SHORT).show()
-                    OverlayService.refresh(this, f)
-                } else {
-                    Toast.makeText(this, "사진 파일이 아니라서 건너뛰었어요", Toast.LENGTH_SHORT).show()
-                }
-            }
+            finishSave(file, f, lk)
         }
     }
 
