@@ -1,38 +1,39 @@
 package com.clover.photopopup
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 
+/** 팝업의 "폴더 바꾸기": 앱 안 폴더 목록에서 하나를 골라 이 팝업을 그 폴더로 바꾼다. */
 class PickFolderActivity : Activity() {
 
-    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-        i.addFlags(
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-        )
-        startActivityForResult(i, 100)
-    }
-
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 100 && resultCode == RESULT_OK) {
-            val u = data?.data
-            if (u != null) {
-                try {
-                    contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                } catch (e: Exception) {
-                }
-                Prefs.setTree(this, u.toString())
-                try {
-                    startService(Intent(this, OverlayService::class.java))
-                } catch (e: Exception) {
-                }
-            }
+        val from = intent.getStringExtra(OverlayService.EXTRA_FOLDER) ?: ""
+        val names = Store.folders(this).filter {
+            it != from && !OverlayService.running.contains(it)
         }
-        finish()
+        if (names.isEmpty()) {
+            finish()
+            return
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("어느 폴더로 바꿀까요?")
+            .setItems(names.toTypedArray()) { _, which ->
+                val i = Intent(this, OverlayService::class.java)
+                i.action = OverlayService.ACTION_SWITCH
+                i.putExtra(OverlayService.EXTRA_FOLDER, from)
+                i.putExtra(OverlayService.EXTRA_TO, names[which])
+                try {
+                    startService(i)
+                } catch (e: Exception) {
+                }
+                finish()
+            }
+            .setNegativeButton("취소") { _, _ -> finish() }
+            .create()
+        dlg.setOnCancelListener { finish() }
+        dlg.show()
     }
 }

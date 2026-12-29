@@ -1,19 +1,18 @@
 package com.clover.photopopup
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
-import android.net.Uri
+import java.io.File
 
 object Loader {
-    fun decode(ctx: Context, uri: Uri, maxSide: Int): Bitmap? {
+    fun decode(file: File, maxSide: Int): Bitmap? {
         try {
+            val path = file.absolutePath
             val bounds = BitmapFactory.Options()
             bounds.inJustDecodeBounds = true
-            val s1 = ctx.contentResolver.openInputStream(uri) ?: return null
-            s1.use { BitmapFactory.decodeStream(it, null, bounds) }
+            BitmapFactory.decodeFile(path, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
             var sample = 1
@@ -22,20 +21,14 @@ object Loader {
             }
             val opts = BitmapFactory.Options()
             opts.inSampleSize = sample
-            val s2 = ctx.contentResolver.openInputStream(uri) ?: return null
-            val bmp = s2.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+            val bmp = BitmapFactory.decodeFile(path, opts) ?: return null
 
             var orientation = ExifInterface.ORIENTATION_NORMAL
             try {
-                val s3 = ctx.contentResolver.openInputStream(uri)
-                if (s3 != null) {
-                    s3.use {
-                        orientation = ExifInterface(it).getAttributeInt(
-                            ExifInterface.TAG_ORIENTATION,
-                            ExifInterface.ORIENTATION_NORMAL
-                        )
-                    }
-                }
+                orientation = ExifInterface(path).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
             } catch (e: Exception) {
                 orientation = ExifInterface.ORIENTATION_NORMAL
             }
