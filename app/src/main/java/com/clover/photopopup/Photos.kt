@@ -8,11 +8,15 @@ import java.util.Locale
 
 class Photo(val file: File) {
     val key: String get() = file.absolutePath
+    val isVideo: Boolean get() = Store.isVideo(file)
 }
 
 /** 앱 안에 폴더별로 사진을 보관한다. (앱 전용 저장 공간, 별도 권한 불필요) */
 object Store {
-    private val EXT = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic")
+    private val VIDEO_EXT = setOf("mp4", "mov", "webm", "m4v", "3gp")
+    private val EXT = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic") + VIDEO_EXT
+
+    fun isVideo(f: File): Boolean = f.extension.lowercase(Locale.ROOT) in VIDEO_EXT
 
     fun root(c: Context): File {
         val base = c.getExternalFilesDir(null) ?: c.filesDir

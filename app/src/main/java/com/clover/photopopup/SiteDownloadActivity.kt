@@ -86,12 +86,21 @@ class SiteDownloadActivity : Activity() {
         val hint = Ui.text(
             this,
             "링크가 입력칸에 자동으로 들어가요. 안 들어가면 입력칸을 길게 눌러 붙여넣기 하세요. " +
-                    "사진이 나오면 사진을 길게 눌러 [사진 저장]을 누르세요. 이 폴더에 저장돼요. (광고가 뜨는 [다운로드] 버튼은 누르지 않아도 돼요)",
+                    "사진이 나오면 사진을 길게 눌러 [사진 저장]을 누르세요. 영상이면 아래 [이 화면의 영상 저장]을 누르세요. 이 폴더에 저장돼요. (광고가 뜨는 [다운로드] 버튼은 누르지 않아도 돼요)",
             11.5f, Ui.BR
         )
         hint.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8))
         hint.setBackgroundColor(0xFFFFF3DC.toInt())
         root.addView(hint, Ui.lp(Ui.MATCH, Ui.WRAP))
+
+        val vbtn = Ui.button(this, "이 화면의 영상 저장", 0xFFF6F0E6.toInt(), Ui.BR, 13f)
+        vbtn.setOnClickListener { saveVideosOnPage() }
+        val vlp = Ui.lp(Ui.MATCH, Ui.dp(this, 40))
+        vlp.leftMargin = Ui.dp(this, 12)
+        vlp.rightMargin = Ui.dp(this, 12)
+        vlp.topMargin = Ui.dp(this, 6)
+        vlp.bottomMargin = Ui.dp(this, 6)
+        root.addView(vbtn, vlp)
 
         web = WebView(this)
         val s = web.settings
@@ -153,6 +162,35 @@ class SiteDownloadActivity : Activity() {
         web.loadUrl(SITE)
     }
 
+    private fun saveVideosOnPage() {
+        val js = "(function(){var r=[];function a(u){if(u&&r.indexOf(u)<0)r.push(u);}" +
+                "document.querySelectorAll('video').forEach(function(v){a(v.currentSrc);a(v.src);" +
+                "v.querySelectorAll('source').forEach(function(s){a(s.src);});});" +
+                "document.querySelectorAll('a[href]').forEach(function(l){var h=l.href||'';" +
+                "if(/\\.(mp4|mov|webm|m4v)(\\?|#|$)/i.test(h))a(h);});" +
+                "return JSON.stringify(r);})();"
+        web.evaluateJavascript(js) { v ->
+            val urls = ArrayList<String>()
+            try {
+                val s = org.json.JSONTokener(v).nextValue()
+                if (s is String) {
+                    val arr = org.json.JSONArray(s)
+                    for (i in 0 until arr.length()) {
+                        val u = arr.getString(i)
+                        if (u.startsWith("http")) urls.add(u)
+                    }
+                }
+            } catch (e: Exception) {
+            }
+            if (urls.isEmpty()) {
+                Toast.makeText(this, "화면에서 영상을 찾지 못했어요", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, "영상 " + urls.size + "개 저장을 시작해요", Toast.LENGTH_SHORT).show()
+                for (u in urls) save(u, web.settings.userAgentString ?: InstaFetcher.UA)
+            }
+        }
+    }
+
     private fun askSave(u: String) {
         android.app.AlertDialog.Builder(this)
             .setTitle("이 사진을")
@@ -201,7 +239,7 @@ class SiteDownloadActivity : Activity() {
                 Toast.makeText(this, "저장했어요", Toast.LENGTH_SHORT).show()
                 OverlayService.refresh(this, f)
             } else {
-                Toast.makeText(this, "이 사진은 저장하지 못했어요", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "저장하지 못했어요(사진·영상 파일이 아니거나 막혀 있어요)", Toast.LENGTH_SHORT).show()
             }
         }
     }

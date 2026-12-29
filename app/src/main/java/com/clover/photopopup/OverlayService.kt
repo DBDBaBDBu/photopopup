@@ -34,6 +34,9 @@ import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.ImageView
+import android.widget.VideoView
+import android.media.MediaPlayer
+import android.net.Uri
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -248,6 +251,8 @@ class OverlayService : Service() {
         private var root: FrameLayout? = null
         private lateinit var lp: WindowManager.LayoutParams
         private lateinit var img: ImageView
+        private lateinit var vid: VideoView
+        private var mp: MediaPlayer? = null
         private lateinit var msg: TextView
         private lateinit var nameTag: TextView
         private lateinit var topBar: LinearLayout
@@ -314,6 +319,10 @@ class OverlayService : Service() {
 
         fun destroy() {
             gone = true
+            try {
+                vid.stopPlayback()
+            } catch (e: Exception) {
+            }
             ui.removeCallbacks(hideBar)
             ui.removeCallbacks(autoTick)
             closeList()
@@ -369,6 +378,11 @@ class OverlayService : Service() {
             img.scaleType = ImageView.ScaleType.FIT_CENTER
             r.addView(img, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+            vid = VideoView(ctx)
+            vid.visibility = View.GONE
+            r.addView(vid, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
 
             msg = TextView(ctx)
             msg.setTextColor(Color.WHITE)
@@ -543,6 +557,10 @@ class OverlayService : Service() {
             img.scaleY = zoom
             img.translationX = panX
             img.translationY = panY
+            vid.scaleX = zoom
+            vid.scaleY = zoom
+            vid.translationX = panX
+            vid.translationY = panY
         }
 
         private fun iconCell(kind: Int, onClick: () -> Unit): FrameLayout {
@@ -577,6 +595,7 @@ class OverlayService : Service() {
             closeSettings()
             ui.removeCallbacks(hideBar)
             ui.removeCallbacks(autoTick)
+            stopVideo()
             setBars(false)
             savePos()
             val r = root
@@ -673,6 +692,7 @@ class OverlayService : Service() {
                 } catch (e: Exception) {
                 }
             }
+            if (photos.isNotEmpty() && photos[idx.coerceIn(0, photos.size - 1)].isVideo) show(idx)
             scheduleAuto()
         }
 
@@ -696,7 +716,9 @@ class OverlayService : Service() {
 
         private fun scheduleAuto() {
             ui.removeCallbacks(autoTick)
-            if (auto && !folded && !gone) {
+            mp?.isLooping = !auto
+            val curVideo = photos.isNotEmpty() && photos[idx.coerceIn(0, photos.size - 1)].isVideo && vid.visibility == View.VISIBLE
+            if (auto && !folded && !gone && !curVideo) {
                 val sec = Prefs.interval(ctx).coerceIn(1, 300)
                 ui.postDelayed(autoTick, sec * 1000L)
             }
@@ -737,6 +759,12 @@ class OverlayService : Service() {
             loadSeq += 1
             val seq = loadSeq
             val p = photos[idx]
+            if (p.isVideo) {
+                playVideo(p)
+                return
+            }
+            stopVideo()
+            img.visibility = View.VISIBLE
             io.execute {
                 val bmp = Loader.decode(p.file, 2400)
                 ui.post {
@@ -750,6 +778,56 @@ class OverlayService : Service() {
                         }
                     }
                 }
+            }
+        }
+
+        private fun stopVideo() {
+            mp = null
+            try {
+                vid.stopPlayback()
+            } catch (e: Exception) {
+            }
+            vid.visibility = View.GONE
+        }
+
+        private fun playVideo(p: Photo) {
+            img.setImageDrawable(null)
+            img.visibility = View.GONE
+            vid.visibility = View.VISIBLE
+            ui.removeCallbacks(autoTick)
+            vid.setOnPreparedListener { m ->
+                mp = m
+                m.setVolume(0f, 0f)
+                m.isLooping = !auto
+            }
+            vid.setOnCompletionListener {
+                if (auto && !gone && !folded) {
+                    show(idx + 1)
+                    scheduleAuto()
+                } else if (!gone && !folded) {
+                    try {
+                        vid.start()
+                    } catch (e: Exception) {
+                    }
+                }
+            }
+            vid.setOnErrorListener { _, _, _ ->
+                stopVideo()
+                msg.text = "영상을 재생할 수 없습니다"
+                msg.visibility = View.VISIBLE
+                if (auto && !gone && !folded) {
+                    val sec = Prefs.interval(ctx).coerceIn(1, 300)
+                    ui.postDelayed(autoTick, sec * 1000L)
+                }
+                true
+            }
+            try {
+                vid.setVideoURI(Uri.fromFile(p.file))
+                vid.start()
+            } catch (e: Exception) {
+                stopVideo()
+                msg.text = "영상을 재생할 수 없습니다"
+                msg.visibility = View.VISIBLE
             }
         }
 

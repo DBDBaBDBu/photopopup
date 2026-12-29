@@ -241,7 +241,7 @@ class LinkSheet(
         val f = folder
         io.execute {
             val urls = InstaFetcher.fetchImageUrls(link)
-            ui.post { if (!closed) status.text = if (urls.isEmpty()) "직접 받기가 막혀 있어요" else "사진 " + urls.size + "장을 찾았어요" }
+            ui.post { if (!closed) status.text = if (urls.isEmpty()) "직접 받기가 막혀 있어요" else urls.size.toString() + "개를 찾았어요" }
             val saved = ArrayList<File>()
             val now = System.currentTimeMillis()
             for ((k, u) in urls.withIndex()) {
@@ -252,7 +252,7 @@ class LinkSheet(
                     Store.setSource(file, link)
                     saved.add(file)
                 }
-                ui.post { if (!closed) status.text = (k + 1).toString() + " / " + urls.size + "장 저장 중" }
+                ui.post { if (!closed) status.text = (k + 1).toString() + " / " + urls.size + "개 저장 중" }
             }
             val thumbs = ArrayList<Bitmap>()
             for (file in saved) {
@@ -295,7 +295,7 @@ class LinkSheet(
         val okLp = Ui.lp(dp(48), dp(48))
         okLp.gravity = Gravity.CENTER_HORIZONTAL
         body.addView(ok, okLp)
-        val t = Ui.text(act, n.toString() + "장 저장했어요", 17f, Ui.BR, true)
+        val t = Ui.text(act, n.toString() + "개 저장했어요", 17f, Ui.BR, true)
         t.gravity = Gravity.CENTER
         val tl = Ui.lp(Ui.MATCH, Ui.WRAP)
         tl.topMargin = dp(10)

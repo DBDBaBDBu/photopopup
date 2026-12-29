@@ -10,9 +10,10 @@ object InstaFetcher {
     const val UA = "Mozilla/5.0 (Linux; Android 13; SM-S911N) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
-    private val POST = Regex("""instagram\.com/(?:[A-Za-z0-9_.]+/)?p/([A-Za-z0-9_-]+)""")
+    private val POST = Regex("""instagram\.com/(?:[A-Za-z0-9_.]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)""")
     private val REEL = Regex("""instagram\.com/(?:[A-Za-z0-9_.]+/)?(?:reel|reels|tv)/""")
     private val IMG_EXT = setOf("jpg", "jpeg", "png", "webp", "gif")
+    private val VID_EXT = setOf("mp4", "mov", "webm", "m4v")
 
     /** 글자 속에서 인스타 "게시물(사진)" 링크를 찾아 깔끔한 주소로 돌려준다. */
     fun extractLink(text: String?): String? {
@@ -63,7 +64,12 @@ object InstaFetcher {
         }
         try {
             val html = httpGet("https://www.instagram.com/p/" + code + "/embed/captioned/")
-            for (m in Regex("\"display_url\"\\s*:\\s*\"([^\"]+)\"").findAll(html)) add(m.groupValues[1])
+            val vids = Regex("\"video_url\"\\s*:\\s*\"([^\"]+)\"").findAll(html).toList()
+            if (vids.isNotEmpty()) {
+                for (m in vids) add(m.groupValues[1])
+            } else {
+                for (m in Regex("\"display_url\"\\s*:\\s*\"([^\"]+)\"").findAll(html)) add(m.groupValues[1])
+            }
             if (out.isEmpty()) {
                 for (m in Regex("<img[^>]*EmbeddedMediaImage[^>]*>").findAll(html)) {
                     val s = Regex("src=\"([^\"]+)\"").find(m.value)
@@ -88,7 +94,7 @@ object InstaFetcher {
     private fun extOf(url: String): String? {
         val path = url.substringBefore('?').substringBefore('#')
         val e = path.substringAfterLast('.', "").lowercase()
-        return if (e in IMG_EXT) e else null
+        return if (e in IMG_EXT || e in VID_EXT) e else null
     }
 
     fun isImageUrl(url: String): Boolean = extOf(url) != null
@@ -102,7 +108,7 @@ object InstaFetcher {
         try {
             conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 10000
-            conn.readTimeout = 20000
+            conn.readTimeout = 30000
             conn.instanceFollowRedirects = true
             conn.setRequestProperty("User-Agent", ua)
             if (referer != null) conn.setRequestProperty("Referer", referer)
@@ -114,14 +120,18 @@ object InstaFetcher {
                 type.contains("webp") -> "webp"
                 type.contains("gif") -> "gif"
                 type.contains("jpeg") || type.contains("jpg") -> "jpg"
+                type.contains("mp4") -> "mp4"
+                type.contains("quicktime") -> "mov"
+                type.contains("webm") -> "webm"
                 else -> null
             }
             if (ext == null) {
                 ext = extOf(url)
                 if (ext == null && type.startsWith("image/")) ext = "jpg"
+                if (ext == null && type.startsWith("video/")) ext = "mp4"
             }
             if (ext == null) return null
-            if (!type.startsWith("image/") && !type.contains("octet-stream")) return null
+            if (!type.startsWith("image/") && !type.startsWith("video/") && !type.contains("octet-stream")) return null
             val f = Store.newFile(c, folder, ext)
             conn.inputStream.use { ins ->
                 f.outputStream().use { outs -> ins.copyTo(outs) }

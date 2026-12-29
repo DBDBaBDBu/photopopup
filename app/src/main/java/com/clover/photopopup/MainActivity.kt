@@ -66,9 +66,9 @@ class MainActivity : Activity() {
             if (link != null) {
                 pendingShare = link
             } else if (InstaFetcher.isReel(text)) {
-                Toast.makeText(this, "릴스는 영상이라 사진 보관함에는 담을 수 없어요", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "인스타 게시물 링크가 아니에요", Toast.LENGTH_LONG).show()
             } else {
-                Toast.makeText(this, "인스타 게시물(사진) 링크가 아니에요", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "인스타 게시물 링크가 아니에요", Toast.LENGTH_LONG).show()
             }
             i.action = null
         }
@@ -453,9 +453,9 @@ class MainActivity : Activity() {
                 if (l != null) {
                     openSheet(l)
                 } else if (InstaFetcher.isReel(txt)) {
-                    Toast.makeText(this, "릴스는 영상이라 담을 수 없어요", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "인스타 게시물 링크가 아니에요", Toast.LENGTH_LONG).show()
                 } else {
-                    Toast.makeText(this, "인스타 게시물(사진) 링크가 아니에요", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "인스타 게시물 링크가 아니에요", Toast.LENGTH_LONG).show()
                 }
             }
             .setNegativeButton("취소", null)
