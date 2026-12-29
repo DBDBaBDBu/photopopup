@@ -22,7 +22,7 @@ import android.widget.TextView
 import android.widget.Toast
 import java.util.concurrent.Executors
 
-/** 폴더 안: 사진 모아 보기, 눌러서 팝업, 길게 눌러서 선택(이동·삭제·상세보기) */
+/** 폴더 안: 사진 모아 보기, 눌러서 크게 보기, 길게 눌러서 여러 장 선택(이동·삭제·상세보기) */
 class FolderActivity : Activity() {
 
     companion object {
@@ -121,6 +121,7 @@ class FolderActivity : Activity() {
         selTv = Ui.text(this, "", 13f, Ui.WHITE, true)
         selBar.addView(selTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         detailBtn = barBtn("상세") { openDetail() }
+        selBar.addView(barBtn("전체") { selectAll() })
         selBar.addView(detailBtn)
         selBar.addView(barBtn("이동") { moveSelected() })
         selBar.addView(barBtn("삭제") { deleteSelected() })
@@ -200,7 +201,10 @@ class FolderActivity : Activity() {
         if (selecting) {
             toggleSel(photos[pos].key)
         } else {
-            Launch.openPopup(this, folder, pos)
+            val i = Intent(this, ViewerActivity::class.java)
+            i.putExtra(ViewerActivity.EXTRA_FOLDER, folder)
+            i.putExtra(ViewerActivity.EXTRA_INDEX, pos)
+            startActivity(i)
         }
     }
 
@@ -213,6 +217,13 @@ class FolderActivity : Activity() {
     private fun toggleSel(key: String) {
         if (selected.contains(key)) selected.remove(key) else selected.add(key)
         if (selected.isEmpty()) selecting = false
+        adapter.notifyDataSetChanged()
+        updateSelBar()
+    }
+
+    private fun selectAll() {
+        for (p in photos) selected.add(p.key)
+        if (photos.isNotEmpty()) selecting = true
         adapter.notifyDataSetChanged()
         updateSelBar()
     }
@@ -272,7 +283,7 @@ class FolderActivity : Activity() {
         if (files.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("사진 삭제")
-            .setMessage(files.size.toString() + "장을 삭제할까요?\n삭제하면 되돌릴 수 없어요.")
+            .setMessage(files.size.toString() + "장을 삭제할까요?\n삭제하면 폰에서 완전히 지워지고 되돌릴 수 없어요.")
             .setPositiveButton("삭제") { _, _ ->
                 for (f in files) Store.deletePhoto(f)
                 OverlayService.refresh(this, folder)

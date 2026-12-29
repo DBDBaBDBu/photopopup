@@ -37,6 +37,9 @@
             android:exported="false" />
 
         <activity
+            android:name=".ViewerActivity"
+            android:exported="false" />
+        <activity
             android:name=".DetailActivity"
             android:exported="false" />
 
