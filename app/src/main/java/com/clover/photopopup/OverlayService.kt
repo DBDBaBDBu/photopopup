@@ -205,7 +205,9 @@ class OverlayService : Service() {
 
     private fun buildNotif(): Notification {
         val n = Math.max(1, popups.size)
-        val names = ArrayList(popups.keys).joinToString(", ")
+        val shown = ArrayList(popups.keys).filter { !Store.isSecret(it) }
+        val names = if (shown.size < popups.size) "포토팝 " + popups.size + "개 실행 중"
+        else shown.joinToString(", ")
         val closeAll = PendingIntent.getService(
             this, 1,
             Intent(this, OverlayService::class.java).setAction(ACTION_CLOSE_ALL),
@@ -356,7 +358,7 @@ class OverlayService : Service() {
             lp = WindowManager.LayoutParams(
                 w, h,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or secureFlag(),
                 PixelFormat.TRANSLUCENT
             )
             lp.gravity = Gravity.TOP or Gravity.START
@@ -407,7 +409,7 @@ class OverlayService : Service() {
             r.addView(topBar, topLp)
 
             nameTag = TextView(ctx)
-            nameTag.text = folder
+            nameTag.text = if (Store.isSecret(folder)) "비밀" else folder
             nameTag.textSize = 11f
             nameTag.setTextColor(Color.WHITE)
             nameTag.setPadding(dp(8), dp(2), dp(8), dp(2))
@@ -608,11 +610,11 @@ class OverlayService : Service() {
             val dm = resources.displayMetrics
             val cw = dp(72)
             val ch = dp(86)
-            val c = FolderChip(ctx, folder)
+            val c = FolderChip(ctx, if (Store.isSecret(folder)) "비밀" else folder)
             chipLp = WindowManager.LayoutParams(
                 cw, ch,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or secureFlag(),
                 PixelFormat.TRANSLUCENT
             )
             chipLp.gravity = Gravity.TOP or Gravity.START
@@ -862,7 +864,7 @@ class OverlayService : Service() {
             listLp = WindowManager.LayoutParams(
                 Math.max(lp.width, dp(240)), dp(260),
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or secureFlag(),
                 PixelFormat.TRANSLUCENT
             )
             listLp.gravity = Gravity.TOP or Gravity.START
@@ -1000,7 +1002,7 @@ class OverlayService : Service() {
             setLp = WindowManager.LayoutParams(
                 Math.max(lp.width, dp(240)), dp(284),
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or secureFlag(),
                 PixelFormat.TRANSLUCENT
             )
             setLp.gravity = Gravity.TOP or Gravity.START
@@ -1039,10 +1041,19 @@ class OverlayService : Service() {
             armHide()
         }
 
+        /** 비밀 폴더의 팝업 창은 화면 캡처를 막는다. */
+        private fun secureFlag(): Int =
+            if (Store.isSecret(folder)) WindowManager.LayoutParams.FLAG_SECURE else 0
+
         private fun openDetail() {
             closeSettings()
             if (photos.isEmpty()) {
                 toast("사진이 없어요")
+                armHide()
+                return
+            }
+            if (Store.isSecret(folder) && !Vault.unlocked) {
+                toast("상세는 잠금을 풀었을 때만 볼 수 있어요")
                 armHide()
                 return
             }

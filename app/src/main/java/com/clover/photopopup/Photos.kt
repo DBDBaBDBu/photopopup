@@ -25,7 +25,33 @@ object Store {
         return r
     }
 
-    fun dir(c: Context, name: String): File = File(root(c), name)
+    /** 비밀 폴더는 이름 앞에 "secret/" 를 붙인 열쇠(key)로 구분한다. 일반 폴더 이름에는 "/" 가 못 들어가서 겹치지 않는다. */
+    const val SECRET_PREFIX = "secret/"
+
+    fun isSecret(key: String): Boolean = key.startsWith(SECRET_PREFIX)
+
+    fun displayName(key: String): String =
+        if (isSecret(key)) key.substring(SECRET_PREFIX.length) else key
+
+    fun secretKey(name: String): String = SECRET_PREFIX + name
+
+    /** 비밀 폴더 보관 위치: 앱 안쪽 저장소(파일 앱·PC 연결로 보이지 않는다) */
+    fun vaultRoot(c: Context): File {
+        val r = File(c.filesDir, "vault")
+        if (!r.exists()) r.mkdirs()
+        return r
+    }
+
+    fun inVault(c: Context, f: File): Boolean {
+        return try {
+            f.canonicalPath.startsWith(vaultRoot(c).canonicalPath + File.separator)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun dir(c: Context, name: String): File =
+        if (isSecret(name)) File(vaultRoot(c), displayName(name)) else File(root(c), name)
 
     fun safeName(s: String): String {
         var t = s.trim()
@@ -45,6 +71,28 @@ object Store {
         return names
     }
 
+    /** 비밀 폴더 열쇠 목록 */
+    fun secretFolders(c: Context): List<String> {
+        val list = vaultRoot(c).listFiles() ?: return emptyList()
+        val names = ArrayList<String>()
+        for (f in list) {
+            if (f.isDirectory) names.add(f.name)
+        }
+        names.sortWith(Comparator { a, b -> a.compareTo(b, ignoreCase = true) })
+        val keys = ArrayList<String>()
+        for (n in names) keys.add(secretKey(n))
+        return keys
+    }
+
+    fun createSecret(c: Context, raw: String): String? {
+        val n = safeName(raw)
+        if (n.isEmpty()) return null
+        val key = secretKey(n)
+        val d = dir(c, key)
+        if (d.exists()) return key
+        return if (d.mkdirs()) key else null
+    }
+
     fun ensureDefault(c: Context) {
         if (folders(c).isEmpty()) dir(c, "기본").mkdirs()
     }
@@ -62,13 +110,14 @@ object Store {
     fun rename(c: Context, old: String, raw: String): String? {
         val n = safeName(raw)
         if (n.isEmpty()) return null
-        if (n == old) return n
-        val to = dir(c, n)
+        val newKey = if (isSecret(old)) secretKey(n) else n
+        if (newKey == old) return newKey
+        val to = dir(c, newKey)
         if (to.exists()) return null
         val ok = dir(c, old).renameTo(to)
         if (!ok) return null
-        Prefs.renameFolder(c, old, n)
-        return n
+        Prefs.renameFolder(c, old, newKey)
+        return newKey
     }
 
     fun delete(c: Context, name: String) {

@@ -12,6 +12,7 @@ import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
@@ -30,6 +31,7 @@ class FolderActivity : Activity() {
     }
 
     private var folder = ""
+    private var secret = false
     private var photos: List<Photo> = emptyList()
     private val selected = LinkedHashSet<String>()
     private var selecting = false
@@ -42,30 +44,36 @@ class FolderActivity : Activity() {
     private lateinit var selBar: LinearLayout
     private lateinit var selTv: TextView
     private lateinit var detailBtn: TextView
+    private lateinit var toSecretBtn: TextView
+    private lateinit var exportBtn: TextView
 
     private val ui = Handler(Looper.getMainLooper())
     private val io = Executors.newFixedThreadPool(2)
+    private val importFlow = ImportFlow(this) { reload() }
     private val cache = LruCache<String, Bitmap>(120)
     private var cell = 0
 
     private fun dp(v: Int) = Ui.dp(this, v)
 
-    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         folder = intent.getStringExtra(EXTRA_FOLDER) ?: ""
-        if (folder.isEmpty() || !Store.exists(this, folder)) {
+        secret = Store.isSecret(folder)
+        if (folder.isEmpty() || !Store.exists(this, folder) || (secret && !Vault.unlocked)) {
             finish()
             return
         }
-        window.statusBarColor = Color.WHITE
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        Ui.dark = if (secret) true else Prefs.dark(this)
+        if (secret) {
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        Ui.window(this, secret)
 
         val dm = resources.displayMetrics
         cell = (dm.widthPixels - dp(16) - dp(8)) / 3
 
         val root = FrameLayout(this)
-        root.setBackgroundColor(Color.WHITE)
+        root.setBackgroundColor(if (secret) Color.BLACK else Ui.PAGE)
 
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
@@ -79,10 +87,15 @@ class FolderActivity : Activity() {
         top.addView(back, LinearLayout.LayoutParams(dp(52), dp(56)))
         val tc = LinearLayout(this)
         tc.orientation = LinearLayout.VERTICAL
-        tc.addView(Ui.text(this, folder, 18f, Ui.BR, true))
+        tc.addView(Ui.text(this, Store.displayName(folder), 18f, Ui.BR, true))
         countTv = Ui.text(this, "", 11.5f, Ui.GR)
         tc.addView(countTv)
         top.addView(tc, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val impBtn = Ui.button(this, "가져오기", Ui.CREAM, Ui.OR, 13f)
+        impBtn.setOnClickListener { importFlow.pick(folder) }
+        val il = LinearLayout.LayoutParams(dp(76), dp(36))
+        il.rightMargin = dp(6)
+        top.addView(impBtn, il)
         popBtn = Ui.button(this, "팝업", Ui.OR, Ui.WHITE, 13f)
         popBtn.setOnClickListener { togglePopup() }
         val pl = LinearLayout.LayoutParams(dp(84), dp(36))
@@ -107,7 +120,7 @@ class FolderActivity : Activity() {
             true
         }
         body.addView(grid, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
-        emptyTv = Ui.text(this, "사진이 없어요\n인스타 링크를 복사하고 앱을 열어 보세요", 13f, Ui.GR)
+        emptyTv = Ui.text(this, "사진이 없어요\n인스타 링크를 복사하고 앱을 열거나\n위의 [가져오기]로 갤러리 사진을 넣어 보세요", 13f, Ui.GR)
         emptyTv.gravity = Gravity.CENTER
         body.addView(emptyTv, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         col.addView(body, LinearLayout.LayoutParams(Ui.MATCH, 0, 1f))
@@ -116,7 +129,7 @@ class FolderActivity : Activity() {
         selBar = LinearLayout(this)
         selBar.orientation = LinearLayout.HORIZONTAL
         selBar.gravity = Gravity.CENTER_VERTICAL
-        selBar.background = Ui.bg(this, Ui.BR, 26)
+        selBar.background = Ui.bg(this, Ui.BAR, 26)
         selBar.setPadding(dp(18), 0, dp(10), 0)
         selTv = Ui.text(this, "", 13f, Ui.WHITE, true)
         selBar.addView(selTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -124,6 +137,10 @@ class FolderActivity : Activity() {
         selBar.addView(barBtn("전체") { selectAll() })
         selBar.addView(detailBtn)
         selBar.addView(barBtn("이동") { moveSelected() })
+        toSecretBtn = barBtn("비밀") { moveToSecret() }
+        exportBtn = barBtn("내보내기") { exportSelected() }
+        selBar.addView(toSecretBtn)
+        selBar.addView(exportBtn)
         selBar.addView(barBtn("삭제") { deleteSelected() })
         selBar.addView(barBtn("취소") { exitSelect() })
         selBar.visibility = View.GONE
@@ -136,18 +153,35 @@ class FolderActivity : Activity() {
         setContentView(root)
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!importFlow.handleResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     private fun barBtn(label: String, onClick: () -> Unit): TextView {
-        val t = Ui.text(this, label, 13f, Ui.WHITE, true)
+        val t = Ui.text(this, label, 12.5f, Ui.WHITE, true)
         t.gravity = Gravity.CENTER
-        t.setPadding(dp(12), 0, dp(12), 0)
+        t.setPadding(dp(8), 0, dp(8), 0)
         t.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
         t.setOnClickListener { onClick() }
         return t
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (secret && !Vault.unlocked) finish()
+    }
+
     override fun onResume() {
         super.onResume()
         if (!::grid.isInitialized) return
+        if (secret && !Vault.unlocked) {
+            finish()
+            return
+        }
+        Ui.dark = if (secret) true else Prefs.dark(this)
         OverlayService.listener = { updatePopBtn() }
         reload()
     }
@@ -239,6 +273,9 @@ class FolderActivity : Activity() {
         selBar.visibility = if (selecting) View.VISIBLE else View.GONE
         selTv.text = selected.size.toString() + "장 선택"
         detailBtn.visibility = if (selected.size == 1) View.VISIBLE else View.GONE
+        // 비밀 관련 버튼은 잠금이 풀려 있을 때만 보인다.
+        toSecretBtn.visibility = if (!secret && Vault.unlocked) View.VISIBLE else View.GONE
+        exportBtn.visibility = if (secret && Vault.unlocked) View.VISIBLE else View.GONE
     }
 
     private fun selectedFiles(): List<java.io.File> {
@@ -258,24 +295,108 @@ class FolderActivity : Activity() {
     private fun moveSelected() {
         val files = selectedFiles()
         if (files.isEmpty()) return
-        val others = Store.folders(this).filter { it != folder }
+        val others = ArrayList<String>()
+        for (n in Store.folders(this)) if (n != folder) others.add(n)
+        if (secret && Vault.unlocked) {
+            for (k in Store.secretFolders(this)) if (k != folder) others.add(k)
+        }
         if (others.isEmpty()) {
             Toast.makeText(this, "옮길 다른 폴더가 없어요. 홈에서 새 폴더를 먼저 만들어 주세요", Toast.LENGTH_LONG).show()
             return
         }
+        val labels = Array(others.size) { i ->
+            if (Store.isSecret(others[i])) "🔒 " + Store.displayName(others[i]) else others[i]
+        }
         AlertDialog.Builder(this)
             .setTitle(files.size.toString() + "장을 어느 폴더로 옮길까요?")
-            .setItems(others.toTypedArray()) { _, which ->
-                val to = others[which]
-                val n = Store.move(this, files, to)
-                Toast.makeText(this, n.toString() + "장을 '" + to + "' 폴더로 옮겼어요", Toast.LENGTH_SHORT).show()
-                OverlayService.refresh(this, folder)
-                OverlayService.refresh(this, to)
-                exitSelect()
-                reload()
+            .setItems(labels) { _, which -> doMove(files, others[which]) }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun doMove(files: List<java.io.File>, to: String) {
+        val n = Store.move(this, files, to)
+        Toast.makeText(this, n.toString() + "장을 '" + Store.displayName(to) + "' 폴더로 옮겼어요", Toast.LENGTH_SHORT).show()
+        OverlayService.refresh(this, folder)
+        OverlayService.refresh(this, to)
+        exitSelect()
+        reload()
+    }
+
+    /** 일반 폴더 → 비밀 폴더 (잠금이 풀려 있을 때만) */
+    private fun moveToSecret() {
+        if (!Vault.unlocked) return
+        val files = selectedFiles()
+        if (files.isEmpty()) return
+        val secs = Store.secretFolders(this)
+        val labels = ArrayList<String>()
+        for (k in secs) labels.add("🔒 " + Store.displayName(k))
+        labels.add("+ 새 비밀 폴더 만들기")
+        AlertDialog.Builder(this)
+            .setTitle(files.size.toString() + "장을 어느 비밀 폴더로 옮길까요?")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which < secs.size) doMove(files, secs[which]) else newSecretThenMove(files)
             }
             .setNegativeButton("취소", null)
             .show()
+    }
+
+    private fun newSecretThenMove(files: List<java.io.File>) {
+        val et = android.widget.EditText(this)
+        et.hint = "비밀 폴더 이름"
+        et.setSingleLine(true)
+        AlertDialog.Builder(this)
+            .setTitle("새 비밀 폴더")
+            .setView(et)
+            .setPositiveButton("만들고 옮기기") { _, _ ->
+                val k = Store.createSecret(this, et.text.toString())
+                if (k == null) {
+                    Toast.makeText(this, "폴더 이름을 확인해 주세요", Toast.LENGTH_SHORT).show()
+                } else {
+                    doMove(files, k)
+                }
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    /** 비밀 폴더 → 폰 갤러리(포토팝 앨범). 성공한 것만 비밀 폴더에서 지운다. */
+    private fun exportSelected() {
+        if (!secret || !Vault.unlocked) return
+        val files = selectedFiles()
+        if (files.isEmpty()) return
+        if (!Exporter.supported()) {
+            Toast.makeText(this, "갤러리로 내보내기는 안드로이드 10 이상에서만 돼요", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("갤러리로 내보내기")
+            .setMessage(files.size.toString() + "장을 폰 갤러리의 '포토팝' 앨범으로 옮길까요?\n옮기면 비밀 폴더에서는 사라지고, 갤러리에서 누구나 볼 수 있어요.")
+            .setPositiveButton("내보내기") { _, _ -> runExport(files) }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun runExport(files: List<java.io.File>) {
+        Toast.makeText(this, "내보내는 중이에요…", Toast.LENGTH_SHORT).show()
+        io.execute {
+            var ok = 0
+            for (f in files) {
+                if (Exporter.toGallery(this, f)) {
+                    Store.deletePhoto(f)
+                    ok += 1
+                }
+            }
+            val fail = files.size - ok
+            ui.post {
+                val msg = if (fail == 0) ok.toString() + "장을 갤러리로 옮겼어요"
+                else ok.toString() + "장 옮김, " + fail + "장은 실패해서 그대로 두었어요"
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                OverlayService.refresh(this, folder)
+                exitSelect()
+                reload()
+            }
+        }
     }
 
     private fun deleteSelected() {
@@ -316,7 +437,7 @@ class FolderActivity : Activity() {
                 v.setPadding(pad, pad, pad, pad)
                 v.alpha = 0.85f
             } else {
-                v.setBackgroundColor(0xFFF3ECDD.toInt())
+                v.setBackgroundColor(Ui.THUMB)
                 v.setPadding(0, 0, 0, 0)
                 v.alpha = 1f
             }

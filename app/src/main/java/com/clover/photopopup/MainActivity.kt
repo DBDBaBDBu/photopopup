@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
@@ -13,8 +14,10 @@ import android.os.Looper
 import android.text.InputType
 import android.util.LruCache
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -37,17 +40,21 @@ class MainActivity : Activity() {
     private val covers = LruCache<String, Bitmap>(40)
     private var sheet: LinkSheet? = null
     private var pendingShare: String? = null
+    private var pendingImport: List<Uri>? = null
+    private val importFlow = ImportFlow(this) { refreshAll() }
     private var built = false
+    private var builtDark = false
+    private var holdRun: Runnable? = null
 
     private fun dp(v: Int) = Ui.dp(this, v)
 
-    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.WHITE
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        Ui.dark = Prefs.dark(this)
+        Ui.window(this)
         Store.ensureDefault(this)
         buildUi()
+        builtDark = Ui.dark
         built = true
         handleIntent(intent)
     }
@@ -58,8 +65,34 @@ class MainActivity : Activity() {
         handleIntent(intent)
     }
 
+    @Suppress("DEPRECATION")
     private fun handleIntent(i: Intent?) {
         if (i == null) return
+        val t = i.type ?: ""
+        if ((i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE) &&
+            (t.startsWith("image/") || t.startsWith("video/") || t == "*/*")
+        ) {
+            val list = ArrayList<Uri>()
+            if (i.action == Intent.ACTION_SEND) {
+                val one = i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (one != null) list.add(one)
+            } else {
+                val many = i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                if (many != null) list.addAll(many)
+            }
+            if (list.isEmpty()) {
+                val cd = i.clipData
+                if (cd != null) {
+                    for (k in 0 until cd.itemCount) {
+                        val u = cd.getItemAt(k).uri
+                        if (u != null) list.add(u)
+                    }
+                }
+            }
+            if (list.isNotEmpty()) pendingImport = list
+            i.action = null
+            return
+        }
         if (i.action == Intent.ACTION_SEND && i.type != null && i.type!!.startsWith("text/")) {
             val text = i.getStringExtra(Intent.EXTRA_TEXT)
             val link = InstaFetcher.extractLink(text)
@@ -76,6 +109,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Ui.dark = Prefs.dark(this)
+        if (built && builtDark != Ui.dark) {
+            Ui.window(this)
+            buildUi()
+            builtDark = Ui.dark
+        }
+        applySecure()
         OverlayService.listener = {
             refreshBar()
             refreshFolders()
@@ -84,6 +124,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        cancelHold()
         OverlayService.listener = null
         super.onPause()
     }
@@ -91,6 +132,12 @@ class MainActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus || !built) return
+        val pi = pendingImport
+        if (pi != null) {
+            pendingImport = null
+            chooseFolderForImport(pi)
+            return
+        }
         val ps = pendingShare
         if (ps != null) {
             pendingShare = null
@@ -98,6 +145,39 @@ class MainActivity : Activity() {
             return
         }
         checkClipboard()
+    }
+
+    /** 비밀 갤러리가 열려 있는 동안에는 화면 캡처·최근 앱 미리보기를 막는다. */
+    private fun applySecure() {
+        if (Vault.unlocked) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun cancelHold() {
+        val r = holdRun
+        if (r != null) ui.removeCallbacks(r)
+        holdRun = null
+    }
+
+    private fun chooseFolderForImport(uris: List<Uri>) {
+        val names = ArrayList<String>(Store.folders(this))
+        if (Vault.unlocked) names.addAll(Store.secretFolders(this))
+        if (names.isEmpty()) return
+        val labels = Array(names.size) { i ->
+            if (Store.isSecret(names[i])) "🔒 " + Store.displayName(names[i]) else names[i]
+        }
+        AlertDialog.Builder(this)
+            .setTitle(uris.size.toString() + "장을 어느 폴더에 넣을까요?")
+            .setItems(labels) { _, w -> importFlow.start(uris, names[w]) }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!importFlow.handleResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
     }
 
     override fun onDestroy() {
@@ -108,7 +188,7 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- UI
     private fun buildUi() {
         val root = FrameLayout(this)
-        root.setBackgroundColor(Color.WHITE)
+        root.setBackgroundColor(Ui.PAGE)
 
         val sv = ScrollView(this)
         sv.isVerticalScrollBarEnabled = false
@@ -124,6 +204,32 @@ class MainActivity : Activity() {
         logo.setImageResource(R.drawable.app_icon)
         logo.scaleType = ImageView.ScaleType.FIT_XY
         Ui.clipRound(logo, 14)
+        // 5초 동안 꾹 누르면 "관리자 모드" 패턴판이 열린다. (그 전에는 아무 표시도 없다)
+        logo.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    cancelHold()
+                    val r = Runnable {
+                        holdRun = null
+                        startActivity(Intent(this, PatternActivity::class.java))
+                    }
+                    holdRun = r
+                    ui.postDelayed(r, 5000L)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (e.x < -dp(40) || e.y < -dp(40) || e.x > v.width + dp(40) || e.y > v.height + dp(40)) {
+                        cancelHold()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    cancelHold()
+                    true
+                }
+                else -> true
+            }
+        }
         head.addView(logo, LinearLayout.LayoutParams(dp(52), dp(52)))
         val ht = LinearLayout(this)
         ht.orientation = LinearLayout.VERTICAL
@@ -139,7 +245,7 @@ class MainActivity : Activity() {
         val linkRow = LinearLayout(this)
         linkRow.orientation = LinearLayout.HORIZONTAL
         linkRow.gravity = Gravity.CENTER_VERTICAL
-        linkRow.background = Ui.bg(this, 0xFFFFFAF0.toInt(), 22, Ui.LINE, 1)
+        linkRow.background = Ui.bg(this, Ui.FIELD, 22, Ui.LINE, 1)
         linkRow.setPadding(dp(16), 0, dp(8), 0)
         linkTv = Ui.text(this, "링크를 복사하고 앱을 열면 자동으로 받아요", 11.5f, Ui.GR)
         linkRow.addView(linkTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -174,7 +280,7 @@ class MainActivity : Activity() {
         popBar = LinearLayout(this)
         popBar.orientation = LinearLayout.HORIZONTAL
         popBar.gravity = Gravity.CENTER_VERTICAL
-        popBar.background = Ui.bg(this, Ui.BR, 26)
+        popBar.background = Ui.bg(this, Ui.BAR, 26)
         popBar.setPadding(dp(14), 0, dp(10), 0)
         popBar.elevation = dp(6).toFloat()
         val bi = ImageView(this)
@@ -213,6 +319,7 @@ class MainActivity : Activity() {
 
     private fun refreshFolders() {
         foldersBox.removeAllViews()
+        applySecure()
         val names = Store.folders(this)
         var total = 0
         val counts = HashMap<String, Int>()
@@ -227,6 +334,7 @@ class MainActivity : Activity() {
             e.gravity = Gravity.CENTER
             e.setPadding(0, dp(40), 0, dp(40))
             foldersBox.addView(e, Ui.lp(Ui.MATCH, Ui.WRAP))
+            addVaultCard()
             return
         }
         val screenW = resources.displayMetrics.widthPixels
@@ -248,12 +356,31 @@ class MainActivity : Activity() {
             foldersBox.addView(row, rl)
             i += 2
         }
+        addVaultCard()
+    }
+
+    /** 잠금을 풀었을 때만 보이는 검정 "비밀 갤러리" 카드 */
+    private fun addVaultCard() {
+        if (!Vault.unlocked) return
+        val n = Store.secretFolders(this).size
+        val f = LinearLayout(this)
+        f.orientation = LinearLayout.VERTICAL
+        f.background = Ui.bg(this, Color.BLACK, 18, 0xFF3A3A3A.toInt(), 1)
+        f.setPadding(dp(16), dp(14), dp(16), dp(14))
+        f.addView(Ui.text(this, "🔒 비밀 갤러리", 14f, Ui.WHITE, true))
+        f.addView(Ui.text(this, "폴더 " + n + "개", 11f, 0xFFA0A0A0.toInt()))
+        f.setOnClickListener {
+            startActivity(Intent(this, VaultActivity::class.java))
+        }
+        val fl = Ui.lp(Ui.MATCH, Ui.WRAP)
+        fl.topMargin = dp(14)
+        foldersBox.addView(f, fl)
     }
 
     private fun card(name: String, count: Int): View {
         val on = OverlayService.running.contains(name)
         val f = FrameLayout(this)
-        f.background = Ui.bg(this, Ui.WHITE, 18, Ui.LINE, 1)
+        f.background = Ui.bg(this, Ui.CARD, 18, Ui.LINE, 1)
         f.elevation = dp(2).toFloat()
 
         val col = LinearLayout(this)
@@ -261,7 +388,7 @@ class MainActivity : Activity() {
         col.setPadding(dp(8), dp(8), dp(8), dp(10))
         val iv = ImageView(this)
         iv.scaleType = ImageView.ScaleType.CENTER_CROP
-        iv.setBackgroundColor(0xFFF8EEDA.toInt())
+        iv.setBackgroundColor(Ui.THUMB)
         Ui.clipRound(iv, 12)
         col.addView(iv, Ui.lp(Ui.MATCH, dp(82)))
         val nt = Ui.text(this, name, 13f, Ui.BR, true)

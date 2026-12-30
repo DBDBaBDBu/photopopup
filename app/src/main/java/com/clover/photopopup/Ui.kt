@@ -1,5 +1,6 @@
 package com.clover.photopopup
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Outline
@@ -13,13 +14,36 @@ import android.widget.TextView
 
 object Ui {
     const val OR = 0xFFF29216.toInt()
-    const val BR = 0xFF3B2A14.toInt()
-    const val GR = 0xFF968C80.toInt()
-    const val CREAM = 0xFFFFF3DC.toInt()
-    const val LINE = 0xFFF0E8DA.toInt()
+    const val BAR = 0xFF3B2A14.toInt()
     const val WHITE = 0xFFFFFFFF.toInt()
 
+    /** 다크 모드이면 true. 화면(액티비티)이 만들어질 때마다 맞춰 준다. */
+    var dark = false
+
+    val BR: Int get() = if (dark) 0xFFF1E9DC.toInt() else 0xFF3B2A14.toInt()
+    val GR: Int get() = if (dark) 0xFFA39A8D.toInt() else 0xFF968C80.toInt()
+    val CREAM: Int get() = if (dark) 0xFF3A2C16.toInt() else 0xFFFFF3DC.toInt()
+    val LINE: Int get() = if (dark) 0xFF34302A.toInt() else 0xFFF0E8DA.toInt()
+    val PAGE: Int get() = if (dark) 0xFF121212.toInt() else 0xFFFFFFFF.toInt()
+    val CARD: Int get() = if (dark) 0xFF1F1D1A.toInt() else 0xFFFFFFFF.toInt()
+    val SOFT: Int get() = if (dark) 0xFF2A2724.toInt() else 0xFFF6F0E6.toInt()
+    val FIELD: Int get() = if (dark) 0xFF1B1A18.toInt() else 0xFFFFFAF0.toInt()
+    val THUMB: Int get() = if (dark) 0xFF2A2724.toInt() else 0xFFF3ECDD.toInt()
+
     fun dp(c: Context, v: Int): Int = (v * c.resources.displayMetrics.density + 0.5f).toInt()
+
+    /** 상태 표시줄·내비게이션 바 색을 현재 모드에 맞춘다. forceBlack 이면 검정. */
+    @Suppress("DEPRECATION")
+    fun window(a: Activity, forceBlack: Boolean = false) {
+        val c = if (forceBlack) Color.BLACK else PAGE
+        a.window.statusBarColor = c
+        a.window.navigationBarColor = c
+        var flags = 0
+        if (!dark) {
+            flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        }
+        a.window.decorView.systemUiVisibility = flags
+    }
 
     fun bg(c: Context, color: Int, radiusDp: Int, strokeColor: Int = 0, strokeDp: Int = 0): GradientDrawable {
         val g = GradientDrawable()

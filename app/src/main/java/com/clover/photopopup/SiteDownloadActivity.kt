@@ -50,8 +50,8 @@ class SiteDownloadActivity : Activity() {
             finish()
             return
         }
-        window.statusBarColor = Color.WHITE
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        Ui.dark = Prefs.dark(this)
+        Ui.window(this)
 
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -61,7 +61,7 @@ class SiteDownloadActivity : Activity() {
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setBackgroundColor(Color.WHITE)
+        root.setBackgroundColor(Ui.PAGE)
 
         val top = LinearLayout(this)
         top.orientation = LinearLayout.HORIZONTAL
@@ -90,10 +90,10 @@ class SiteDownloadActivity : Activity() {
             11.5f, Ui.BR
         )
         hint.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8))
-        hint.setBackgroundColor(0xFFFFF3DC.toInt())
+        hint.setBackgroundColor(Ui.CREAM)
         root.addView(hint, Ui.lp(Ui.MATCH, Ui.WRAP))
 
-        val vbtn = Ui.button(this, "이 화면의 영상 저장", 0xFFF6F0E6.toInt(), Ui.BR, 13f)
+        val vbtn = Ui.button(this, "이 화면의 영상 저장", Ui.SOFT, Ui.BR, 13f)
         vbtn.setOnClickListener { saveVideosOnPage() }
         val vlp = Ui.lp(Ui.MATCH, Ui.dp(this, 40))
         vlp.leftMargin = Ui.dp(this, 12)

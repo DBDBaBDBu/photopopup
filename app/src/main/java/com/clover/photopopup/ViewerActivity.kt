@@ -58,9 +58,17 @@ class ViewerActivity : Activity() {
         super.onCreate(savedInstanceState)
         folder = intent.getStringExtra(EXTRA_FOLDER) ?: ""
         idx = intent.getIntExtra(EXTRA_INDEX, 0)
-        if (folder.isEmpty() || !Store.exists(this, folder)) {
+        if (folder.isEmpty() || !Store.exists(this, folder) ||
+            (Store.isSecret(folder) && !Vault.unlocked)
+        ) {
             finish()
             return
+        }
+        if (Store.isSecret(folder)) {
+            window.setFlags(
+                android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.view.WindowManager.LayoutParams.FLAG_SECURE
+            )
         }
         photos = ArrayList(Store.photos(this, folder))
         if (photos.isEmpty()) {
@@ -309,6 +317,11 @@ class ViewerActivity : Activity() {
         } catch (e: Exception) {
         }
         super.onPause()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (Store.isSecret(folder) && !Vault.unlocked) finish()
     }
 
     override fun onResume() {

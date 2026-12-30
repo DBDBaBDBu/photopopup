@@ -45,7 +45,7 @@ class LinkSheet(
     fun show() {
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         body.orientation = LinearLayout.VERTICAL
-        body.background = Ui.topRounded(act, Ui.WHITE, 28)
+        body.background = Ui.topRounded(act, Ui.PAGE, 28)
         body.setPadding(dp(18), dp(10), dp(18), dp(18))
         dlg.setContentView(body)
         val w = dlg.window
@@ -153,7 +153,7 @@ class LinkSheet(
 
         val btns = LinearLayout(act)
         btns.orientation = LinearLayout.HORIZONTAL
-        val later = Ui.button(act, "나중에", 0xFFF6F0E6.toInt(), Ui.GR, 15f)
+        val later = Ui.button(act, "나중에", Ui.SOFT, Ui.GR, 15f)
         later.setOnClickListener {
             Prefs.setLastLink(act, link)
             dismiss()
@@ -184,7 +184,7 @@ class LinkSheet(
         }
         val plus = Ui.text(act, "+ 새 폴더", 13f, Ui.OR, true)
         plus.setPadding(dp(14), dp(7), dp(14), dp(7))
-        plus.background = Ui.bg(act, Ui.WHITE, 18, Ui.OR, 1)
+        plus.background = Ui.bg(act, Ui.CARD, 18, Ui.OR, 1)
         plus.setOnClickListener { newFolder(flow) }
         flow.addView(plus)
     }

@@ -23,7 +23,13 @@ class DetailActivity : Activity() {
         const val EXTRA_PATH = "path"
     }
 
-    @Suppress("DEPRECATION")
+    private var secret = false
+
+    override fun onStart() {
+        super.onStart()
+        if (secret && !Vault.unlocked) finish()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val path = intent.getStringExtra(EXTRA_PATH) ?: ""
@@ -34,17 +40,28 @@ class DetailActivity : Activity() {
         }
         val link = Store.source(file)
         val isVid = Store.isVideo(file)
-        window.statusBarColor = android.graphics.Color.WHITE
-        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        secret = Store.inVault(this, file)
+        if (secret && !Vault.unlocked) {
+            finish()
+            return
+        }
+        if (secret) {
+            window.setFlags(
+                android.view.WindowManager.LayoutParams.FLAG_SECURE,
+                android.view.WindowManager.LayoutParams.FLAG_SECURE
+            )
+        }
+        Ui.dark = if (secret) true else Prefs.dark(this)
+        Ui.window(this, secret)
 
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setBackgroundColor(android.graphics.Color.WHITE)
+        col.setBackgroundColor(if (secret) android.graphics.Color.BLACK else Ui.PAGE)
         col.setPadding(Ui.dp(this, 18), Ui.dp(this, 20), Ui.dp(this, 18), Ui.dp(this, 14))
 
         val iv = ImageView(this)
         iv.scaleType = ImageView.ScaleType.CENTER_CROP
-        iv.setBackgroundColor(0xFFF3ECDD.toInt())
+        iv.setBackgroundColor(Ui.THUMB)
         Ui.clipRound(iv, 12)
         if (isVid) {
             val fl = android.widget.FrameLayout(this)
@@ -142,7 +159,7 @@ class DetailActivity : Activity() {
         row.gravity = Gravity.CENTER
         val rowLp = Ui.lp(Ui.MATCH, Ui.WRAP)
         rowLp.topMargin = Ui.dp(this, 16)
-        val close = Ui.button(this, "닫기", 0xFFF6F0E6.toInt(), Ui.GR, 14f)
+        val close = Ui.button(this, "닫기", Ui.SOFT, Ui.GR, 14f)
         close.setOnClickListener { finish() }
         row.addView(close, LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f))
         if (link != null) {

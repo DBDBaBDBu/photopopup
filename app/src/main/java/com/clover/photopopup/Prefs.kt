@@ -21,6 +21,17 @@ object Prefs {
     fun askedNotif(c: Context): Boolean = sp(c).getBoolean("askedNotif", false)
     fun setAskedNotif(c: Context) = sp(c).edit().putBoolean("askedNotif", true).apply()
 
+    // ---- 화면 모드 · 관리자 패턴 · 백업 ----
+    fun dark(c: Context): Boolean = sp(c).getBoolean("dark", false)
+    fun setDark(c: Context, v: Boolean) = sp(c).edit().putBoolean("dark", v).apply()
+
+    /** 관리자 패턴은 변환한 값만 저장한다. */
+    fun adminHash(c: Context): String = sp(c).getString("adm", "") ?: ""
+    fun setAdminHash(c: Context, v: String) = sp(c).edit().putString("adm", v).apply()
+
+    fun lastBackup(c: Context): Long = sp(c).getLong("lastBackup", 0L)
+    fun setLastBackup(c: Context, v: Long) = sp(c).edit().putLong("lastBackup", v).apply()
+
     // ---- 폴더(팝업)별 ----
     private fun k(f: String, n: String) = "p:" + f + ":" + n
 
