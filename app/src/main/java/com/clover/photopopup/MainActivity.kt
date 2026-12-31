@@ -163,13 +163,39 @@ class MainActivity : Activity() {
         val names = ArrayList<String>(Store.folders(this))
         if (Vault.unlocked) names.addAll(Store.secretFolders(this))
         if (names.isEmpty()) return
-        val labels = Array(names.size) { i ->
-            if (Store.isSecret(names[i])) "🔒 " + Store.displayName(names[i]) else names[i]
-        }
+        val labels = ArrayList<String>()
+        for (n in names) labels.add(if (Store.isSecret(n)) "🔒 " + Store.displayName(n) else n)
+        labels.add("+ 새 폴더 만들기")
+        if (Vault.unlocked) labels.add("🔒 + 새 비밀 폴더 만들기")
         AlertDialog.Builder(this)
             .setTitle(uris.size.toString() + "장을 어느 폴더에 넣을까요?")
-            .setItems(labels) { _, w -> importFlow.start(uris, names[w]) }
+            .setItems(labels.toTypedArray()) { _, w ->
+                if (w < names.size) importFlow.start(uris, names[w])
+                else newFolderThenImport(uris, w == names.size + 1)
+            }
             .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun newFolderThenImport(uris: List<Uri>, asSecret: Boolean) {
+        val et = EditText(this)
+        et.hint = if (asSecret) "비밀 폴더 이름" else "폴더 이름"
+        et.inputType = InputType.TYPE_CLASS_TEXT
+        et.setSingleLine(true)
+        AlertDialog.Builder(this)
+            .setTitle(if (asSecret) "새 비밀 폴더" else "새 폴더")
+            .setView(et)
+            .setPositiveButton("만들고 넣기") { _, _ ->
+                val raw = et.text.toString()
+                val k = if (asSecret && Vault.unlocked) Store.createSecret(this, raw) else Store.create(this, raw)
+                if (k == null) {
+                    Toast.makeText(this, "폴더 이름을 확인해 주세요", Toast.LENGTH_SHORT).show()
+                    chooseFolderForImport(uris)
+                } else {
+                    importFlow.start(uris, k)
+                }
+            }
+            .setNegativeButton("취소") { _, _ -> chooseFolderForImport(uris) }
             .show()
     }
 
@@ -477,11 +503,40 @@ class MainActivity : Activity() {
     }
 
     private fun folderMenu(name: String) {
+        // "비밀로 변경"은 비밀 모드가 풀려 있을 때만 나온다.
+        val items = ArrayList<String>()
+        items.add("이름 바꾸기")
+        if (Vault.unlocked) items.add("비밀로 변경")
+        items.add("폴더 삭제")
         AlertDialog.Builder(this)
             .setTitle(name)
-            .setItems(arrayOf("이름 바꾸기", "폴더 삭제")) { _, which ->
-                if (which == 0) renameDialog(name) else deleteDialog(name)
+            .setItems(items.toTypedArray()) { _, which ->
+                val label = items[which]
+                if (label == "이름 바꾸기") renameDialog(name)
+                else if (label == "비밀로 변경") toSecretDialog(name)
+                else deleteDialog(name)
             }
+            .show()
+    }
+
+    private fun toSecretDialog(name: String) {
+        if (!Vault.unlocked) return
+        val n = Store.count(this, name)
+        AlertDialog.Builder(this)
+            .setTitle("비밀로 변경")
+            .setMessage("'" + name + "' 폴더와 사진 " + n + "장을 비밀 갤러리로 옮길까요?\n옮기면 일반 화면에서는 사라져요.")
+            .setPositiveButton("옮기기") { _, _ ->
+                OverlayService.close(this, name)
+                val k = Store.toSecret(this, name)
+                if (k == null) {
+                    Toast.makeText(this, "옮기지 못했어요. 비밀 갤러리에 같은 이름이 있는지 확인해 주세요", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "비밀 갤러리로 옮겼어요", Toast.LENGTH_SHORT).show()
+                }
+                Store.ensureDefault(this)
+                refreshAll()
+            }
+            .setNegativeButton("취소", null)
             .show()
     }
 

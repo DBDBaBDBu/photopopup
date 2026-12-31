@@ -120,6 +120,41 @@ object Store {
         return newKey
     }
 
+    /** 일반 폴더를 통째로 비밀 보관소로 옮긴다. 성공하면 비밀 폴더 열쇠, 실패하면 null. */
+    fun toSecret(c: Context, name: String): String? {
+        if (isSecret(name)) return null
+        val from = dir(c, name)
+        if (!from.isDirectory) return null
+        val key = secretKey(name)
+        val to = dir(c, key)
+        if (to.exists()) return null
+        vaultRoot(c).mkdirs()
+        if (!from.renameTo(to)) {
+            // 저장 공간이 달라서 이름 바꾸기가 안 되면 복사 후 지운다.
+            if (!to.mkdirs()) return null
+            val fs = from.listFiles() ?: emptyArray()
+            var ok = true
+            for (f in fs) {
+                if (!f.isFile) continue
+                try {
+                    f.copyTo(File(to, f.name), false)
+                } catch (e: Exception) {
+                    ok = false
+                    break
+                }
+            }
+            if (!ok) {
+                to.listFiles()?.forEach { it.delete() }
+                to.delete()
+                return null
+            }
+            for (f in fs) f.delete()
+            from.delete()
+        }
+        Prefs.renameFolder(c, name, key)
+        return key
+    }
+
     fun delete(c: Context, name: String) {
         val d = dir(c, name)
         val fs = d.listFiles()
